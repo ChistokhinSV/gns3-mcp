@@ -126,12 +126,20 @@ a, b = topology.port("R1", "GigabitEthernet0/0"), topology.port("SW1", "Ethernet
 if topology.find_link(a, b) is None:
     topology.check_connect(a, b)             # GNS3LinkError: unknown port, port in use (.link_id)
     await gns3.create_link(project_id, {"nodes": [a.api(), b.api()]})
+
+# Several changes: check them all, in order, before sending any
+old = topology.link_on_port(a.node_id, a.adapter, a.port)
+c = topology.port("R2", "GigabitEthernet0/0")
+topology.apply_disconnect(old["link_id"])   # frees R1's port for the next change
+topology.apply_connect(a, c)                # a second connect on the same port would fail here
+await gns3.delete_link(project_id, old["link_id"])
+await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 ```
 
 | Module | What it has |
 |---|---|
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
-| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `find_link`), `Port`, `link_spec`, `find_link` |
+| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `find_link`), `Port`, `link_spec`, `find_link` |
 | `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
 

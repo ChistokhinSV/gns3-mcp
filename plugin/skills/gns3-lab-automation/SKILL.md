@@ -95,7 +95,7 @@ link(action="batch", connections=[
 link(action="batch", connections=[{"action": "disconnect", "link_id": "<id from link list>"}])
 ```
 
-All operations are validated first (nodes exist, ports free, names resolve); nothing changes unless all pass. Names are case-sensitive - take them from `link list` or the node's `ports`.
+All operations are validated first, in order (nodes exist, ports free, names resolve); nothing changes unless all pass. A `disconnect` frees its ports for a later `connect` in the same batch, so moving a cable is one batch. Names are case-sensitive - take them from `link list` or the node's `ports`.
 
 ### Power
 

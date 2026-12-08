@@ -617,6 +617,121 @@ class TestLinkBatchPortNames:
         assert link_spec["nodes"][1] == {"node_id": "sw", "adapter_number": 0, "port_number": 3}
 
 
+# ===== link batch ops validated in order =====
+
+
+def _link_batch_gns3():
+    """R1 eth0 <-> SW Ethernet0 (link L1); R1 eth1, SW Ethernet1..3 free"""
+    gns3 = AsyncMock()
+    gns3.get_nodes.return_value = [
+        {
+            "node_id": "r",
+            "name": "R1",
+            "ports": [
+                {"adapter_number": 0, "port_number": 0, "name": "eth0"},
+                {"adapter_number": 1, "port_number": 0, "name": "eth1"},
+            ],
+        },
+        {
+            "node_id": "sw",
+            "name": "SW",
+            "ports": [
+                {"adapter_number": 0, "port_number": i, "name": f"Ethernet{i}"} for i in range(4)
+            ],
+        },
+    ]
+    gns3.get_links.return_value = [
+        {
+            "link_id": "L1",
+            "nodes": [
+                {"node_id": "r", "adapter_number": 0, "port_number": 0},
+                {"node_id": "sw", "adapter_number": 0, "port_number": 0},
+            ],
+        }
+    ]
+    gns3.create_link.return_value = {"link_id": "L2"}
+    return gns3
+
+
+def _connect(node_a, adapter_a, node_b, adapter_b):
+    return {
+        "action": "connect",
+        "node_a": node_a,
+        "adapter_a": adapter_a,
+        "port_a": 0,
+        "node_b": node_b,
+        "adapter_b": adapter_b,
+        "port_b": 0,
+    }
+
+
+class TestLinkBatchInOrder:
+    @pytest.mark.asyncio
+    async def test_disconnect_then_connect_on_the_freed_port(self):
+        gns3 = _link_batch_gns3()
+
+        result = json.loads(
+            await set_connection_impl(
+                gns3,
+                "p-1",
+                [
+                    {"action": "disconnect", "link_id": "L1"},
+                    _connect("R1", "eth0", "SW", "Ethernet2"),
+                ],
+            )
+        )
+
+        assert result["failed"] is None
+        assert [(c["action"], c["link_id"]) for c in result["completed"]] == [
+            ("disconnect", "L1"),
+            ("connect", "L2"),
+        ]
+        writes = [c[0] for c in gns3.mock_calls if c[0] in ("delete_link", "create_link")]
+        assert writes == ["delete_link", "create_link"]
+        link_spec = gns3.create_link.call_args.args[1]
+        assert link_spec["nodes"][0] == {"node_id": "r", "adapter_number": 0, "port_number": 0}
+
+    @pytest.mark.asyncio
+    async def test_two_connects_on_one_free_port_change_nothing(self):
+        gns3 = _link_batch_gns3()
+
+        result = json.loads(
+            await set_connection_impl(
+                gns3,
+                "p-1",
+                [
+                    _connect("R1", "eth1", "SW", "Ethernet1"),
+                    _connect("SW", "Ethernet1", "SW", "Ethernet3"),
+                ],
+            )
+        )
+
+        assert result["error_code"] == "PORT_IN_USE"
+        assert result["error"] == "Validation failed at operation 1"
+        assert "earlier connect in this batch" in result["details"]
+        gns3.create_link.assert_not_called()
+        gns3.delete_link.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_same_link_disconnected_twice_changes_nothing(self):
+        gns3 = _link_batch_gns3()
+
+        result = json.loads(
+            await set_connection_impl(
+                gns3,
+                "p-1",
+                [
+                    {"action": "disconnect", "link_id": "L1"},
+                    {"action": "disconnect", "link_id": "L1"},
+                ],
+            )
+        )
+
+        assert result["error_code"] == "LINK_NOT_FOUND"
+        assert "earlier disconnect in this batch" in result["details"]
+        gns3.delete_link.assert_not_called()
+
+
 # ===== GM-89: console batch send_and_wait wait-only =====
 
 

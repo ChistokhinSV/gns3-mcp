@@ -3,12 +3,14 @@
 GNS3 addresses a link end by (node_id, adapter_number, port_number); people use port names
 ("eth0", "GigabitEthernet0/0", "Ethernet2"). Topology maps between the two for one project,
 from one node list and one link list, so a whole batch of changes can be checked before any of
-it is sent. Switches and hubs have all their ports on adapter 0; the port number picks one.
+it is sent: apply_connect / apply_disconnect check one change against the state the changes
+before it leave, then record it. Switches and hubs have all their ports on adapter 0; the port
+number picks one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -74,6 +76,15 @@ def link_spec(a: Port, b: Port) -> dict[str, Any]:
     return {"nodes": [a.api(), b.api()]}
 
 
+def _link_ends(link: dict[str, Any]) -> Iterator[tuple[str, int, int]]:
+    """(node_id, adapter, port) of each complete end of a link"""
+    for end in link.get("nodes", []):
+        node_id = end.get("node_id")
+        port = end.get("port_number")
+        if node_id and port is not None:
+            yield node_id, end.get("adapter_number", 0), port
+
+
 class Topology:
     """Nodes, links and port usage of one project, for lookups and checks without API calls
 
@@ -83,8 +94,13 @@ class Topology:
         port_usage: {node_id: {adapter: {port numbers in use}}}
         port_names: {node_name: {(adapter, port): port name}}
         ports_by_name: {node_name: {port name: (adapter, port)}}
+        removed_links: {link_id: link} taken out by apply_disconnect
 
-    The object is a snapshot: it does not follow changes made after it was built.
+    The object does not follow changes made in GNS3 after it was built. To check a list of
+    changes in order, call apply_connect / apply_disconnect for each: every call is checked
+    against the links and ports the calls before it left, so a disconnect frees its ports for
+    a later connect and two connects cannot take the same port. A link recorded by
+    apply_connect has a placeholder id ("planned-1", ...) and "planned": True.
     """
 
     def __init__(self, nodes: Iterable[dict[str, Any]], links: Iterable[dict[str, Any]]):
@@ -93,15 +109,12 @@ class Topology:
         self.node_ids: dict[str, dict[str, Any]] = {n["node_id"]: n for n in node_list}
         self.links: list[dict[str, Any]] = list(links)
         self.link_ids: dict[str, dict[str, Any]] = {link["link_id"]: link for link in self.links}
+        self.removed_links: dict[str, dict[str, Any]] = {}
+        self._planned_count = 0
         self.port_usage: dict[str, dict[int, set[int]]] = {}
         for link in self.links:
-            for end in link.get("nodes", []):
-                node_id = end.get("node_id")
-                port = end.get("port_number")
-                if not node_id or port is None:
-                    continue
-                adapters = self.port_usage.setdefault(node_id, {})
-                adapters.setdefault(end.get("adapter_number", 0), set()).add(port)
+            for node_id, adapter, port in _link_ends(link):
+                self.port_usage.setdefault(node_id, {}).setdefault(adapter, set()).add(port)
         self.port_names: dict[str, dict[tuple[int, int], str]] = {}
         self.ports_by_name: dict[str, dict[str, tuple[int, int]]] = {}
         for name, node in self.nodes.items():
@@ -196,28 +209,33 @@ class Topology:
         return port in self.port_usage.get(node_id, {}).get(adapter, set())
 
     def link_on_port(self, node_id: str, adapter: int, port: int) -> dict[str, Any] | None:
-        """The link attached to a port, or None"""
+        """The link attached to a port (a planned one too), or None"""
+        wanted = (node_id, adapter, port)
         for link in self.links:
-            for end in link.get("nodes", []):
-                if (
-                    end.get("node_id") == node_id
-                    and end.get("adapter_number", 0) == adapter
-                    and end.get("port_number") == port
-                ):
-                    return link
+            if any(end == wanted for end in _link_ends(link)):
+                return link
         return None
+
+    def is_planned(self, link_id: str) -> bool:
+        """True for a link recorded by apply_connect (not in GNS3 yet)"""
+        return bool(self.link_ids.get(link_id, {}).get("planned"))
 
     # ---- checks -----------------------------------------------------------------------------
 
     def check_port_free(self, p: Port) -> None:
-        """GNS3LinkError PORT_IN_USE (with the link_id in the way) if a link uses the port"""
+        """GNS3LinkError PORT_IN_USE (with the link_id in the way) if a link uses the port
+
+        The link in the way can be a planned one (is_planned(link_id)): an earlier
+        apply_connect took the port.
+        """
         if self.port_in_use(p.node_id, p.adapter, p.port):
             link = self.link_on_port(p.node_id, p.adapter, p.port)
             link_id = link["link_id"] if link else "unknown"
+            by = "a planned link" if link and link.get("planned") else "link"
             raise GNS3LinkError(
                 GNS3LinkError.PORT_IN_USE,
                 f"Port {p.node_name} adapter {p.adapter} port {p.port} is already connected "
-                f"(link: {link_id})",
+                f"({by}: {link_id})",
                 node_name=p.node_name,
                 adapter=p.adapter,
                 port=p.port,
@@ -239,14 +257,55 @@ class Topology:
         self.check_port_exists(b)
 
     def check_disconnect(self, link_id: str) -> dict[str, Any]:
-        """The link to remove; GNS3LinkError LINK_NOT_FOUND if the project has no such link"""
+        """The link to remove; GNS3LinkError LINK_NOT_FOUND if the project has no such link
+
+        A link an earlier apply_disconnect removed is not found either (it is in
+        removed_links).
+        """
         link = self.link_ids.get(link_id)
         if link is None:
+            removed = link_id in self.removed_links
             raise GNS3LinkError(
                 GNS3LinkError.LINK_NOT_FOUND,
-                f"Link '{link_id}' not found in project",
+                f"Link '{link_id}' not found in project"
+                + (" (already removed by a planned disconnect)" if removed else ""),
                 link_id=link_id,
             )
+        return link
+
+    # ---- planned changes --------------------------------------------------------------------
+
+    def apply_connect(self, a: Port, b: Port) -> dict[str, Any]:
+        """check_connect, then record a planned link between the two ports
+
+        Later checks see both ports in use. Returns the planned link: link_id "planned-<n>",
+        "nodes" as GNS3 lists link ends, "planned": True. Nothing is sent to GNS3.
+        """
+        self.check_connect(a, b)
+        self._planned_count += 1
+        link: dict[str, Any] = {
+            "link_id": f"planned-{self._planned_count}",
+            "nodes": [a.api(), b.api()],
+            "planned": True,
+        }
+        self.links.append(link)
+        self.link_ids[link["link_id"]] = link
+        for end in (a, b):
+            self.port_usage.setdefault(end.node_id, {}).setdefault(end.adapter, set()).add(end.port)
+        return link
+
+    def apply_disconnect(self, link_id: str) -> dict[str, Any]:
+        """check_disconnect, then record that the link is gone and its ports are free
+
+        Returns the removed link (also kept in removed_links). Nothing is sent to GNS3.
+        """
+        link = self.check_disconnect(link_id)
+        self.links[:] = [other for other in self.links if other is not link]
+        del self.link_ids[link_id]
+        self.removed_links[link_id] = link
+        for node_id, adapter, port in _link_ends(link):
+            if self.link_on_port(node_id, adapter, port) is None:
+                self.port_usage.get(node_id, {}).get(adapter, set()).discard(port)
         return link
 
     # ---- lookups ----------------------------------------------------------------------------

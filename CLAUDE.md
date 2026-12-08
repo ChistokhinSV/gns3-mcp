@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.62.1 (MCP Server) / v0.2.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.62.2 (MCP Server) / v0.2.1 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.62.1 - GNS3 logic moved from the MCP tools into `gns3v3` 0.2.0 (GM-114)
+**Latest Release:** v0.62.2 - `link batch` validates operations in order (GM-121, gns3v3 0.2.1)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.62.1)
+### Recent Changes (v0.26.0 - v0.62.2)
+
+**v0.62.2** - `link batch` validates ops in order (GM-121, gns3v3 0.2.1): `Topology.apply_connect(a, b)` / `apply_disconnect(link_id)` check one change against the state earlier ones left, then record it (`links`, `link_ids`, `port_usage`; planned links `planned-N` + `"planned": True`, `is_planned`; `removed_links`). `LinkValidator.plan_connect` / `plan_disconnect` = validate + record, with MCP wording for a port taken / link removed earlier in the batch. disconnect + connect on one port now validates and runs in one batch; duplicate connect on one port and duplicate disconnect are refused before any change (were: execution failure after partial changes). Root floor `gns3v3>=0.2.1`
 
 **v0.62.1** - gns3v3 0.2.0 (GM-114): GNS3 logic moved out of the tools into data-returning library code. `gns3v3.nodes` (name patterns, `NODE_UPDATE_TOP_LEVEL_FIELDS`, property split + unapplied detection, `add_node` = create from template + name/position + follow-up PUT + late-node recovery, `update_node_properties`, `wait_for_node_status`), `gns3v3.links` (`Topology`: ports by name/number, port-in-use, `check_connect`/`check_disconnect`, `find_link` either direction), `gns3v3.find` (project/node/template by name, `GNS3AmbiguousNameError`), `gns3v3.projects.delete_failure_hint`. New errors `GNS3LinkError(reason)`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated(step)` (original error as `__cause__`). Client methods `add_node`, `update_node_properties`, `wait_for_node_status`, `find_*`, `load_topology`. MCP keeps the wording only: `LinkValidator(Topology)` rewords errors, `create_node_impl` maps the exceptions to the old responses. Restart now checks status at 0/5/10/15 s (was 5/10/15)
 

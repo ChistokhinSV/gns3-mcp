@@ -59,7 +59,7 @@ link(action="batch", connections=[
 ])
 ```
 
-A port name in `adapter_*` fixes adapter and port (`port_*` ignored); with numbers the link uses (`adapter_*`, `port_*`) - switches keep all ports on adapter 0. Names are case-sensitive.
+A port name in `adapter_*` fixes adapter and port (`port_*` ignored); with numbers the link uses (`adapter_*`, `port_*`) - switches keep all ports on adapter 0. Names are case-sensitive. Operations are checked and run in order: a `disconnect` frees its ports for a later `connect` in the same batch, and two connects on one port are refused before anything changes.
 
 ## Console
 

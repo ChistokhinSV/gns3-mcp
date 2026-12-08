@@ -5,6 +5,23 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.2] - 2026-12-08 - Link Batch Checks Operations in Order
+
+### Fixed
+- **`link(action="batch")` checks each operation against the links the operations before it
+  leave** (GM-121). Before, every operation was checked against the links as they were before
+  the batch:
+  - a `disconnect` followed by a `connect` on a port the removed link used failed with "port
+    already connected", so moving a cable took two batches. It now validates and runs in one
+  - two `connect`s on the same free port both passed the check; the second then failed in GNS3
+    after the first link was created. Now the batch is refused before anything changes
+    (`PORT_IN_USE`, "already connected by an earlier connect in this batch")
+  - the same link disconnected twice failed in GNS3 after the first delete. Now the batch is
+    refused before anything changes (`LINK_NOT_FOUND`)
+- Server instructions and the skill say that a batch runs in order and a `disconnect` frees its
+  ports for a later `connect`.
+- `gns3-mcp` depends on `gns3v3>=0.2.1` (`Topology.apply_connect` / `apply_disconnect`).
+
 ## [0.62.1] - 2026-12-08 - GNS3 Logic Moves from the Tools into `gns3v3`
 
 ### Changed

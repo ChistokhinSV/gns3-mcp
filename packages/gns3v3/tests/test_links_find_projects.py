@@ -88,6 +88,56 @@ class TestChecks:
         assert link_spec(r1, sw2)["nodes"][1]["port_number"] == 2
 
 
+class TestPlannedChanges:
+    """apply_connect / apply_disconnect: a list of changes checked in order"""
+
+    def test_disconnect_frees_the_port_for_a_later_connect(self, topology: Topology) -> None:
+        sw2 = topology.port("SW1", "Ethernet2")
+        with pytest.raises(GNS3LinkError):
+            topology.check_connect(topology.port("R1", "Gi0/1"), sw2)
+
+        removed = topology.apply_disconnect("L1")
+        link = topology.apply_connect(topology.port("R1", "Gi0/1"), sw2)
+
+        assert removed is LINKS[0] and topology.removed_links == {"L1": LINKS[0]}
+        assert link["planned"] and topology.is_planned(link["link_id"])
+        assert link["nodes"][1] == {"node_id": "id-sw", "adapter_number": 0, "port_number": 2}
+        assert topology.link_on_port("id-sw", 0, 2) is link
+        # R1 Gi0/0 lost its only link; the input list itself is untouched
+        assert not topology.port_in_use("id-r1", 0, 0)
+        assert LINKS[0]["link_id"] == "L1" and len(LINKS) == 1
+
+    def test_second_connect_on_one_port_is_refused(self, topology: Topology) -> None:
+        sw0 = topology.port("SW1", "Ethernet0")
+        first = topology.apply_connect(topology.port("R1", "Gi0/1"), sw0)
+
+        with pytest.raises(GNS3LinkError) as info:
+            topology.apply_connect(topology.port("Cloud1", 0, 0), sw0)
+
+        assert info.value.reason == GNS3LinkError.PORT_IN_USE
+        assert info.value.link_id == first["link_id"] == "planned-1"
+        assert "planned link" in str(info.value)
+        # the refused connect recorded nothing
+        assert [link["link_id"] for link in topology.links] == ["L1", "planned-1"]
+        assert not topology.port_in_use("id-cloud", 0, 0)
+
+    def test_link_cannot_be_removed_twice(self, topology: Topology) -> None:
+        topology.apply_disconnect("L1")
+        with pytest.raises(GNS3LinkError) as info:
+            topology.apply_disconnect("L1")
+        assert info.value.reason == GNS3LinkError.LINK_NOT_FOUND
+        assert "already removed" in str(info.value)
+
+    def test_port_stays_in_use_while_another_link_holds_it(self) -> None:
+        # GNS3 never puts two links on one port, but a stale list can; free only the last one
+        twin = {"link_id": "L2", "nodes": [dict(end) for end in LINKS[0]["nodes"]]}
+        topology = Topology(NODES, [*LINKS, twin])
+        topology.apply_disconnect("L1")
+        assert topology.port_in_use("id-sw", 0, 2)
+        topology.apply_disconnect("L2")
+        assert not topology.port_in_use("id-sw", 0, 2)
+
+
 class TestAsyncLookups:
     async def test_find_link_by_names_and_numbers(self, fake: FakeGNS3) -> None:
         fake.routes[("GET", f"{P}/nodes")] = (200, NODES)

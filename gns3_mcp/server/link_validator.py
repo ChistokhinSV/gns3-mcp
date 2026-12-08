@@ -1,7 +1,9 @@
 """Link Operation Validator
 
 Two-phase validation for network topology changes:
-1. Validate all operations (check nodes exist, ports free, etc.)
+1. Validate all operations in order (check nodes exist, ports free, etc.); plan_connect /
+   plan_disconnect record each valid operation, so a later one is checked against the links
+   the earlier ones leave (a disconnect frees its ports, a connect takes them)
 2. Execute operations (only if all valid)
 
 This prevents partial topology changes that leave the network in an inconsistent state.
@@ -96,8 +98,45 @@ class LinkValidator(Topology):
         try:
             self.check_disconnect(link_id)
         except GNS3LinkError as e:
+            if link_id in self.removed_links:
+                return (
+                    f"Link '{link_id}' not found in project: an earlier disconnect in this "
+                    "batch already removes it"
+                )
             return str(e)
         return None
+
+    def plan_connect(
+        self,
+        node_a_name: str,
+        node_b_name: str,
+        port_a: int,
+        port_b: int,
+        adapter_a: int = 0,
+        adapter_b: int = 0,
+    ) -> str | None:
+        """validate_connect, then record the link so later operations see both ports in use
+
+        Returns the error message (nothing recorded) or None.
+        """
+        error = self.validate_connect(
+            node_a_name, node_b_name, port_a, port_b, adapter_a, adapter_b
+        )
+        if error is None:
+            self.apply_connect(
+                self.port(node_a_name, adapter_a, port_a), self.port(node_b_name, adapter_b, port_b)
+            )
+        return error
+
+    def plan_disconnect(self, link_id: str) -> str | None:
+        """validate_disconnect, then record the removal so later operations can use its ports
+
+        Returns the error message (nothing recorded) or None.
+        """
+        error = self.validate_disconnect(link_id)
+        if error is None:
+            self.apply_disconnect(link_id)
+        return error
 
     def _check_port_available(
         self, node_id: str, node_name: str, adapter: int, port: int
@@ -106,6 +145,12 @@ class LinkValidator(Topology):
         if not self.port_in_use(node_id, adapter, port):
             return None
         link_id = self._find_link_using_port(node_id, adapter, port)
+        if link_id is not None and self.is_planned(link_id):
+            return (
+                f"Port {node_name} adapter {adapter} port {port} is already connected by an "
+                "earlier connect in this batch. Each port takes one link; disconnect first or "
+                "use another port"
+            )
         return (
             f"Port {node_name} adapter {adapter} port {port} is already connected "
             f"(link: {link_id}). Use link(action='list') to see current topology, then disconnect "

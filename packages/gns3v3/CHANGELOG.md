@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+Check a list of link changes in order (GM-121).
+
+- `Topology.apply_connect(a, b)` and `Topology.apply_disconnect(link_id)`: check one change
+  against the links and ports the changes before it left, then record it. A disconnect frees
+  its ports for a later connect; a second connect on a port taken earlier raises
+  `GNS3LinkError` `PORT_IN_USE` with the planned link's id. Nothing is sent to GNS3.
+- Planned links have ids `planned-1`, `planned-2`, ... and `"planned": True`
+  (`Topology.is_planned`); removed ones are in `Topology.removed_links`, and removing one again
+  raises `LINK_NOT_FOUND` ("already removed by a planned disconnect").
+
 ## 0.2.0
 
 GNS3 knowledge from the gns3-mcp tools, as functions that return data (GM-114).

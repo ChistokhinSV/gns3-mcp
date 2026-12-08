@@ -1387,8 +1387,9 @@ async def link(
         - batch: Execute multiple connect/disconnect operations with two-phase validation
 
     Two-phase execution for batch operations prevents partial topology changes:
-    1. VALIDATE ALL operations (check nodes exist, ports free, adapters valid)
-    2. EXECUTE ALL operations (only if all valid - atomic)
+    1. VALIDATE ALL operations in order (check nodes exist, ports free, adapters valid);
+       a disconnect frees its ports for later operations, a connect takes them
+    2. EXECUTE ALL operations in the same order (only if all valid)
 
     Connection Operations (for 'batch' action):
         Connect: {action: "connect", node_a, node_b, port_a, port_b, adapter_a, adapter_b}

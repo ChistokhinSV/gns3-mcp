@@ -123,8 +123,10 @@ async def set_connection_impl(
     """Manage network connections (links) in batch with two-phase validation
 
     Two-phase execution prevents partial topology changes:
-    1. VALIDATE ALL operations (check nodes exist, ports free, adapters valid)
-    2. EXECUTE ALL operations (only if all valid - atomic)
+    1. VALIDATE ALL operations in order (check nodes exist, ports free, adapters valid);
+       each is checked against the links the operations before it leave, so a disconnect
+       frees its ports for a later connect and two connects cannot take one port
+    2. EXECUTE ALL operations in the same order (only if all valid)
 
     Workflow:
         1. Call link(action="list") to see current topology
@@ -167,7 +169,8 @@ async def set_connection_impl(
         nodes = await gns3.get_nodes(current_project_id)
         links = await gns3.get_links(current_project_id)
 
-        # PHASE 1: VALIDATE ALL operations (no state changes)
+        # PHASE 1: VALIDATE ALL operations in order (no GNS3 changes); the validator records
+        # each valid operation so the next one sees the ports it frees or takes
         validator = LinkValidator(nodes, links)
 
         # Resolve adapter names to numbers and validate
@@ -221,13 +224,13 @@ async def set_connection_impl(
                     }
                 )
 
-                # Validate with resolved numbers
-                validation_error = validator.validate_connect(
+                # Validate with resolved numbers, then record the planned link
+                validation_error = validator.plan_connect(
                     op.node_a, op.node_b, port_a_num, port_b_num, adapter_a_num, adapter_b_num
                 )
             else:  # DisconnectOperation
                 resolved_ops.append({"op": op})
-                validation_error = validator.validate_disconnect(op.link_id)
+                validation_error = validator.plan_disconnect(op.link_id)
 
             if validation_error:
                 # Determine error code based on validation message
