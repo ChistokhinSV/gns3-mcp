@@ -7,7 +7,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import time
 from typing import TYPE_CHECKING, Any, Dict, List
 
@@ -20,6 +19,18 @@ from error_utils import (
     validation_error,
 )
 from fastmcp import Context
+from gns3v3 import GNS3NodeCreateTimeout, GNS3NodePartiallyCreated
+from gns3v3.nodes import (
+    STATELESS_NODE_TYPES,
+    add_node,
+    find_unapplied_properties,
+    is_node_pattern,
+    parse_name_list,
+    resolve_node_names,
+    split_node_properties,
+    switch_ports_mapping,
+    wait_for_node_status,
+)
 from models import ErrorCode, NodeInfo, NodeSummary
 
 if TYPE_CHECKING:
@@ -104,81 +115,6 @@ class BatchOperationResult:
             },
             indent=2,
         )
-
-
-def match_node_pattern(pattern: str, node_name: str) -> bool:
-    """Check if node name matches wildcard pattern.
-
-    Supports:
-    - Exact match: "Router1"
-    - Wildcard all: "*"
-    - Prefix match: "Router*" (matches Router1, Router2, RouterCore)
-    - Suffix match: "*-Core" (matches Router-Core, Switch-Core)
-    - Contains match: "*Router*" (matches MyRouter1, TestRouter)
-    - Character class: "R[123]" (matches R1, R2, R3)
-
-    Args:
-        pattern: Wildcard pattern
-        node_name: Node name to test
-
-    Returns:
-        True if node name matches pattern
-    """
-    # Wildcard all
-    if pattern == "*":
-        return True
-
-    # Convert shell-style wildcard to regex
-    # Escape special regex characters except * and []
-    regex_pattern = re.escape(pattern)
-    # Replace escaped \* with .*
-    regex_pattern = regex_pattern.replace(r"\*", ".*")
-    # Unescape [] for character classes
-    regex_pattern = regex_pattern.replace(r"\[", "[").replace(r"\]", "]")
-
-    # Match full string
-    regex_pattern = f"^{regex_pattern}$"
-
-    return bool(re.match(regex_pattern, node_name, re.IGNORECASE))
-
-
-def resolve_node_names(node_spec: str, all_nodes: List[Dict[str, Any]]) -> List[str]:
-    """Resolve node specification to list of node names.
-
-    Supports:
-    - Single node: "Router1"
-    - Wildcard all: "*"
-    - Pattern match: "Router*", "*-Core", "R[123]"
-    - JSON array: '["Router1", "Router2", "Switch1"]'
-
-    Args:
-        node_spec: Node specification (name, pattern, or JSON array)
-        all_nodes: List of all nodes in project
-
-    Returns:
-        List of matching node names (empty if no matches)
-    """
-    # Try parsing as JSON array
-    try:
-        parsed = json.loads(node_spec)
-        if isinstance(parsed, list):
-            # Return only nodes that exist
-            all_node_names = {n["name"] for n in all_nodes}
-            return [name for name in parsed if name in all_node_names]
-    except (json.JSONDecodeError, TypeError):
-        pass
-
-    # Wildcard or pattern matching
-    if "*" in node_spec or "[" in node_spec:
-        matching_nodes = [n["name"] for n in all_nodes if match_node_pattern(node_spec, n["name"])]
-        return matching_nodes
-
-    # Single node name (exact match, case-sensitive)
-    if any(n["name"] == node_spec for n in all_nodes):
-        return [node_spec]
-
-    # No matches
-    return []
 
 
 async def list_nodes_impl(app: "IAppContext") -> str:
@@ -290,66 +226,7 @@ async def get_node_details_impl(app: "IAppContext", node_name: str) -> str:
         )
 
 
-# Top-level fields of the GNS3 v3 NodeUpdate schema. Anything else is a node-type
-# specific property that must go nested under "properties" (GM-86).
-NODE_UPDATE_TOP_LEVEL_FIELDS = frozenset(
-    {
-        "aux",
-        "aux_type",
-        "console",
-        "console_auto_start",
-        "console_type",
-        "custom_adapters",
-        "first_port_name",
-        "label",
-        "locked",
-        "name",
-        "port_name_format",
-        "port_segment_size",
-        "symbol",
-        "x",
-        "y",
-        "z",
-    }
-)
-
-
-def _split_node_properties(
-    props: Dict[str, Any],
-) -> tuple[Dict[str, Any], Dict[str, Any]]:
-    """Split raw node properties into (top-level NodeUpdate fields, nested properties)"""
-    top = {k: v for k, v in props.items() if k in NODE_UPDATE_TOP_LEVEL_FIELDS}
-    nested = {k: v for k, v in props.items() if k not in NODE_UPDATE_TOP_LEVEL_FIELDS}
-    return top, nested
-
-
-def _find_unapplied_properties(
-    requested_top: Dict[str, Any], requested_nested: Dict[str, Any], node: Dict[str, Any]
-) -> Dict[str, Dict[str, Any]]:
-    """Compare requested values with the node returned by PUT /nodes/{id}.
-
-    GNS3 silently drops keys a node type does not know (and the template endpoint drops
-    all overrides), so reading the result back is the only way to notice a value that
-    did not stick.
-    """
-    unapplied: Dict[str, Dict[str, Any]] = {}
-    actual_props = node.get("properties") or {}
-    for key, wanted in requested_nested.items():
-        if key not in actual_props:
-            unapplied[key] = {
-                "requested": wanted,
-                "actual": None,
-                "reason": f"not a property of {node.get('node_type', 'this')} nodes",
-            }
-        elif actual_props[key] != wanted:
-            unapplied[key] = {"requested": wanted, "actual": actual_props[key]}
-    for key, wanted in requested_top.items():
-        if node.get(key) != wanted:
-            unapplied[key] = {"requested": wanted, "actual": node.get(key)}
-    return unapplied
-
-
-def _http_error_detail(e: Exception) -> str:
+def _http_error_detail(e: BaseException) -> str:
     """Return the GNS3 API error message from an HTTP error, else str(e)"""
     response = getattr(e, "response", None)
     if response is not None:
@@ -403,28 +280,18 @@ async def _set_single_node_impl(
     node_type = node.get("node_type", "")
     results = []
 
-    # Stateless built-in devices that can be renamed without stopping
-    STATELESS_DEVICES = {
-        "ethernet_switch",
-        "ethernet_hub",
-        "atm_switch",
-        "frame_relay_switch",
-        "cloud",
-        "nat",
-    }
-
     # Validate stopped state for properties that require it
     requires_stopped = []
     if name is not None:
         # Stateless devices don't need to be stopped for renaming
-        if node_type not in STATELESS_DEVICES:
+        if node_type not in STATELESS_NODE_TYPES:
             requires_stopped.append("name")
 
     if requires_stopped and node_status != "stopped":
         raise ValueError(f"Node must be stopped to change: {', '.join(requires_stopped)}")
 
     # Handle property updates
-    raw_top, raw_nested = _split_node_properties(properties or {})
+    raw_top, raw_nested = split_node_properties(properties or {})
     update_payload: Dict[str, Any] = dict(raw_top)
     hardware_props: Dict[str, Any] = {}
 
@@ -465,16 +332,7 @@ async def _set_single_node_impl(
     if ports is not None:
         if node["node_type"] == "ethernet_switch":
             # Keep settings of existing ports (VLAN, type, name); only add/remove ports
-            current = {
-                p["port_number"]: p
-                for p in (node.get("properties") or {}).get("ports_mapping") or []
-            }
-            ports_mapping = [
-                current.get(
-                    i, {"name": f"Ethernet{i}", "port_number": i, "type": "access", "vlan": 1}
-                )
-                for i in range(ports)
-            ]
+            ports_mapping = switch_ports_mapping(node, ports)
         else:
             results.append("Warning: Port configuration only supported for ethernet switches")
 
@@ -499,7 +357,7 @@ async def _set_single_node_impl(
         verify_top = {k: update_payload[k] for k in raw_top}
         if console_type is not None:
             verify_top["console_type"] = console_type
-        unapplied = _find_unapplied_properties(
+        unapplied = find_unapplied_properties(
             verify_top,
             {k: v for k, v in nested_props.items() if k != "ports_mapping"},
             updated_node,
@@ -545,30 +403,32 @@ async def _set_single_node_impl(
             await gns3.start_node(current_project_id, node_id)
 
             # Poll for startup completion with progress notifications (v0.39.0)
-            max_steps = 12
-            for step in range(max_steps):
+            async def report(attempt: int, attempts: int) -> None:
                 if ctx:
                     await ctx.report_progress(
-                        progress=step,
-                        total=max_steps,
-                        message=f"Starting {node_name}... (step {step + 1}/{max_steps})",
+                        progress=attempt - 1,
+                        total=attempts,
+                        message=f"Starting {node_name}... (step {attempt}/{attempts})",
                     )
 
-                nodes = await gns3.get_nodes(current_project_id)
-                current_node = next((n for n in nodes if n["node_id"] == node_id), None)
-
-                if current_node and current_node.get("status") == "started":
-                    if ctx:
-                        await ctx.report_progress(
-                            progress=max_steps,
-                            total=max_steps,
-                            message=f"{node_name} started successfully",
-                        )
-                    results.append(f"Started (ready after {(step + 1) * 5}s)")
-                    break
-
-                if step < max_steps - 1:
-                    await asyncio.sleep(5)
+            max_steps = 12
+            checks = await wait_for_node_status(
+                gns3,
+                current_project_id,
+                node_id,
+                "started",
+                attempts=max_steps,
+                interval=5,
+                on_poll=report,
+            )
+            if checks:
+                if ctx:
+                    await ctx.report_progress(
+                        progress=max_steps,
+                        total=max_steps,
+                        message=f"{node_name} started successfully",
+                    )
+                results.append(f"Started (ready after {checks * 5}s)")
             else:
                 results.append("Started (startup in progress)")
 
@@ -588,16 +448,10 @@ async def _set_single_node_impl(
             await gns3.stop_node(current_project_id, node_id)
             results.append("Stopped")
 
-            # Wait for stop confirmation
-            stopped = False
-            for attempt in range(3):
-                await asyncio.sleep(5)
-                nodes = await gns3.get_nodes(current_project_id)
-                current_node = next((n for n in nodes if n["node_id"] == node_id), None)
-                if current_node and current_node["status"] == "stopped":
-                    stopped = True
-                    break
-
+            # Wait for stop confirmation (checks at 0, 5, 10 and 15 s)
+            stopped = await wait_for_node_status(
+                gns3, current_project_id, node_id, "stopped", attempts=4, interval=5
+            )
             if not stopped:
                 results.append("Warning: Node may not have stopped completely")
 
@@ -828,16 +682,6 @@ DEFAULT_NODE_CREATE_TIMEOUT = 180.0  # env GNS3_NODE_CREATE_TIMEOUT
 DEFAULT_NODE_CREATE_RECOVERY_WAIT = 60.0  # env GNS3_NODE_CREATE_RECOVERY_WAIT
 _LATE_NODE_POLL_INTERVAL = 5.0
 
-# Renaming these needs no stop/start
-_STATELESS_NODE_TYPES = {
-    "ethernet_switch",
-    "ethernet_hub",
-    "atm_switch",
-    "frame_relay_switch",
-    "cloud",
-    "nat",
-}
-
 
 def _env_seconds(name: str, default: float) -> float:
     try:
@@ -847,48 +691,8 @@ def _env_seconds(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
-def _create_may_still_finish(e: Exception) -> bool:
-    """True if we gave up on the create request but GNS3 may still complete it"""
-    if isinstance(e, httpx.ConnectTimeout | httpx.PoolTimeout):
-        return False  # never sent
-    if isinstance(e, httpx.TimeoutException):
-        return True
-    # A gateway in front of GNS3 gave up first; GNS3 itself keeps going
-    response = getattr(e, "response", None)
-    return (
-        isinstance(e, httpx.HTTPStatusError)
-        and response is not None
-        and response.status_code in (502, 504)
-    )
-
-
-async def _find_late_nodes(
-    gns3: "IGns3Client", project_id: str, template_id: str, known_ids: set, wait: float
-) -> List[Dict[str, Any]]:
-    """Poll for nodes of this template that were not there before the create request"""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + wait
-    while True:
-        try:
-            nodes = await gns3.get_nodes(project_id)
-        except Exception as e:  # server still busy - keep waiting
-            logger.debug(f"Waiting for late node, node list failed: {_http_error_detail(e)}")
-        else:
-            new = [
-                n
-                for n in nodes
-                if n.get("node_id") not in known_ids and n.get("template_id") in (template_id, None)
-            ]
-            if new:
-                return new
-        remaining = deadline - loop.time()
-        if remaining <= 0:
-            return []
-        await asyncio.sleep(min(_LATE_NODE_POLL_INTERVAL, remaining))
-
-
 def _late_create_error(
-    e: Exception,
+    e: BaseException,
     template_name: str,
     node_name: str | None,
     x: int,
@@ -931,36 +735,15 @@ def _late_create_error(
     )
 
 
-async def _apply_name_and_position(
-    gns3: "IGns3Client", project_id: str, node: Dict[str, Any], fix: Dict[str, Any]
-) -> Dict[str, Any]:
-    """PUT name/x/y the template endpoint did not apply; renaming needs a stopped node"""
-    node_id = node["node_id"]
-    status = node.get("status", "stopped")
-    needs_stop = (
-        "name" in fix
-        and node.get("node_type", "") not in _STATELESS_NODE_TYPES
-        and status != "stopped"
-    )
-    if needs_stop:
-        await gns3.stop_node(project_id, node_id)
-        for _ in range(5):
-            await asyncio.sleep(1)
-            nodes = await gns3.get_nodes(project_id)
-            current = next((n for n in nodes if n["node_id"] == node_id), None)
-            if current and current["status"] == "stopped":
-                break
-
-    await gns3.update_node(project_id, node_id, fix)
-
-    if needs_stop:
-        await gns3.start_node(project_id, node_id)
-        status = "started"
-
-    node = {**node, **fix, "status": status}
-    if "name" in fix and isinstance(node.get("label"), dict):
-        node["label"] = {**node["label"], "text": fix["name"]}
-    return node
+def _late_warnings(late: bool, create_timeout: float) -> List[str]:
+    """Warning for a node that GNS3 created after the create request timed out"""
+    if not late:
+        return []
+    return [
+        f"GNS3 took longer than {create_timeout:g}s to create the node (busy, e.g. "
+        "reading large disk images on first use of the template); the node appeared "
+        "afterwards and was named and placed as requested"
+    ]
 
 
 async def create_node_impl(
@@ -1002,98 +785,62 @@ async def create_node_impl(
                 template_name=template_name, available_templates=available_templates
             )
 
-        # TemplateUsage accepts only x/y/name/compute_id - overrides are applied below
-        requested_name = node_name.strip() if node_name else None
-        payload: Dict[str, Any] = {"x": x, "y": y, "compute_id": compute_id}
-        if requested_name:
-            payload["name"] = requested_name
-
-        # Nodes that exist now: a node of this template that appears after a timed-out
-        # create is the one we asked for (GM-98)
-        known_ids = {n["node_id"] for n in await gns3.get_nodes(current_project_id)}
+        # gns3v3.nodes.add_node: create, then name/place the node and apply properties with
+        # follow-up PUTs (the template endpoint ignores them, GM-86), and find the node by
+        # polling when GNS3 is too busy to answer the create in time (GM-98)
         create_timeout = _env_seconds("GNS3_NODE_CREATE_TIMEOUT", DEFAULT_NODE_CREATE_TIMEOUT)
-        warnings: List[str] = []
+        wait = _env_seconds("GNS3_NODE_CREATE_RECOVERY_WAIT", DEFAULT_NODE_CREATE_RECOVERY_WAIT)
         try:
-            result = await gns3.create_node_from_template(
-                current_project_id, template["template_id"], payload, timeout=create_timeout
+            created = await add_node(
+                gns3,
+                current_project_id,
+                template["template_id"],
+                x=x,
+                y=y,
+                name=node_name,
+                compute_id=compute_id,
+                properties=properties,
+                timeout=create_timeout,
+                recovery_wait=wait,
+                poll_interval=_LATE_NODE_POLL_INTERVAL,
             )
-        except Exception as e:
-            if not _create_may_still_finish(e):
-                raise
-            wait = _env_seconds("GNS3_NODE_CREATE_RECOVERY_WAIT", DEFAULT_NODE_CREATE_RECOVERY_WAIT)
-            logger.warning(
-                f"Create from '{template_name}' got no answer within {create_timeout:g}s, "
-                f"waiting up to {wait:g}s for the node to appear"
+        except GNS3NodeCreateTimeout as e:
+            return _late_create_error(
+                e.__cause__ or e, template_name, node_name, x, y, e.new_nodes, e.waited
             )
-            late = await _find_late_nodes(
-                gns3, current_project_id, template["template_id"], known_ids, wait
-            )
-            if len(late) != 1:
-                return _late_create_error(e, template_name, node_name, x, y, late, wait)
-            result = late[0]
-            warnings.append(
-                f"GNS3 took longer than {create_timeout:g}s to create the node (busy, e.g. "
-                "reading large disk images on first use of the template); the node appeared "
-                "afterwards and was named and placed as requested"
-            )
-
-        # The template endpoint ignores 'name' (and x/y may be missing on a late node)
-        fix: Dict[str, Any] = {}
-        if requested_name and result.get("name") != requested_name:
-            fix["name"] = requested_name
-        if "x" in result and (result.get("x"), result.get("y")) != (x, y):
-            fix.update(x=x, y=y)
-        if fix:
-            try:
-                result = await _apply_name_and_position(gns3, current_project_id, result, fix)
-            except Exception as e:
+        except GNS3NodePartiallyCreated as e:
+            node = e.node
+            if e.step == "name_position":
                 return create_error_response(
-                    error=(
-                        f"Node '{result.get('name')}' created, but name/position were not applied"
-                    ),
+                    error=f"Node '{node.get('name')}' created, but name/position were not applied",
                     error_code=ErrorCode.OPERATION_FAILED.value,
-                    details=_http_error_detail(e),
+                    details=_http_error_detail(e.__cause__ or e),
                     suggested_action=(
-                        f"Retry with node(action='set', node_name='{result.get('name')}', ...)"
+                        f"Retry with node(action='set', node_name='{node.get('name')}', ...)"
                     ),
                     context={
-                        "node_id": result.get("node_id"),
-                        "node_name": result.get("name"),
-                        "not_applied": fix,
-                        "warnings": warnings,
+                        "node_id": node.get("node_id"),
+                        "node_name": node.get("name"),
+                        "not_applied": e.not_applied,
+                        "warnings": _late_warnings(e.late, create_timeout),
                     },
                 )
-
-        unapplied: Dict[str, Dict[str, Any]] = {}
-        if properties:
-            props = dict(properties)
-            # IOU has no generic 'adapters' property
-            if result.get("node_type") == "iou" and "adapters" in props:
-                props["ethernet_adapters"] = props.pop("adapters")
-            top, nested = _split_node_properties(props)
-            update_payload: Dict[str, Any] = dict(top)
-            if nested:
-                update_payload["properties"] = nested
-            try:
-                result = await gns3.update_node(
-                    current_project_id, result["node_id"], update_payload
-                )
-            except Exception as e:
-                return create_error_response(
-                    error=f"Node '{result.get('name')}' created, but properties were not applied",
-                    error_code=ErrorCode.OPERATION_FAILED.value,
-                    details=_http_error_detail(e),
-                    suggested_action=(
-                        "Fix the values and retry with node(action='set', properties=...), "
-                        "or delete the node"
-                    ),
-                    context={
-                        "node_id": result.get("node_id"),
-                        "node_name": result.get("name"),
-                        "properties": props,
-                    },
-                )
-            unapplied = _find_unapplied_properties(top, nested, result)
+            return create_error_response(
+                error=f"Node '{node.get('name')}' created, but properties were not applied",
+                error_code=ErrorCode.OPERATION_FAILED.value,
+                details=_http_error_detail(e.__cause__ or e),
+                suggested_action=(
+                    "Fix the values and retry with node(action='set', properties=...), "
+                    "or delete the node"
+                ),
+                context={
+                    "node_id": node.get("node_id"),
+                    "node_name": node.get("name"),
+                    "properties": e.not_applied,
+                },
+            )
+        result, unapplied = created.node, created.unapplied
+        warnings = _late_warnings(created.late, create_timeout)
 
         # Convert to NodeSummary for clean output
         node_summary = NodeSummary(
@@ -1198,20 +945,6 @@ async def _cleanup_ssh_sessions_for_node(ssh_proxy_mapping: Dict[str, str], node
             logger.warning(f"SSH session cleanup failed for node {node_name}: {e}")
 
 
-def _json_name_list(node_spec: str) -> List[Any] | None:
-    """Names from a JSON array spec ('["R1","R2"]'), or None if the spec is not one"""
-    try:
-        parsed = json.loads(node_spec)
-    except (json.JSONDecodeError, TypeError):
-        return None
-    return parsed if isinstance(parsed, list) else None
-
-
-def _is_node_pattern(node_spec: str) -> bool:
-    """True for a wildcard / character-class spec ('*', 'R*', 'R[123]'), not a JSON array"""
-    return _json_name_list(node_spec) is None and ("*" in node_spec or "[" in node_spec)
-
-
 async def delete_node_impl(
     gns3: "IGns3Client",
     current_project_id: str,
@@ -1242,8 +975,8 @@ async def delete_node_impl(
             context={"node_name": node_name, "project_id": current_project_id},
         )
 
-    requested = _json_name_list(node_name)
-    is_pattern = _is_node_pattern(node_name)
+    requested = parse_name_list(node_name)
+    is_pattern = is_node_pattern(node_name)
     # dict.fromkeys: drop duplicates ('["R1","R1"]' would fail on the second delete)
     resolved = list(dict.fromkeys(resolve_node_names(node_name, nodes)))
 

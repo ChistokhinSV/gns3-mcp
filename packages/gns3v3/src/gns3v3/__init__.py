@@ -1,36 +1,55 @@
 """gns3v3 - client for the GNS3 v3 REST API
 
 AsyncGNS3Client for async code, GNS3Client for synchronous code (Ansible modules, scripts).
+GNS3 knowledge beyond single endpoints lives in submodules: gns3v3.nodes (name patterns,
+where node settings go, checked create, waiting for a status), gns3v3.links (port names,
+port usage, checking link changes), gns3v3.find (lookup by name), gns3v3.projects.
 """
 
 from .client import AsyncGNS3Client, ExplainTimeouts, timeout_message
 from .errors import (
+    GNS3AmbiguousNameError,
     GNS3APIError,
     GNS3AuthError,
     GNS3ConflictError,
     GNS3Error,
+    GNS3LinkError,
+    GNS3NodeCreateTimeout,
+    GNS3NodePartiallyCreated,
     GNS3NotFoundError,
     GNS3PermissionError,
     GNS3UnsupportedError,
 )
+from .links import Port, Topology
+from .nodes import CreatedNode, NodeUpdate
+from .projects import DeleteFailureHint
 from .sync import GNS3Client
 from .version import FEATURES, ServerVersion
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "FEATURES",
     "AsyncGNS3Client",
+    "CreatedNode",
+    "DeleteFailureHint",
     "ExplainTimeouts",
     "GNS3APIError",
+    "GNS3AmbiguousNameError",
     "GNS3AuthError",
     "GNS3Client",
     "GNS3ConflictError",
     "GNS3Error",
+    "GNS3LinkError",
+    "GNS3NodeCreateTimeout",
+    "GNS3NodePartiallyCreated",
     "GNS3NotFoundError",
     "GNS3PermissionError",
     "GNS3UnsupportedError",
+    "NodeUpdate",
+    "Port",
     "ServerVersion",
+    "Topology",
     "__version__",
     "timeout_message",
 ]

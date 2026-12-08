@@ -7,6 +7,8 @@ templates, drawings and files on a GNS3 3.0 or 3.1 server.
 - JWT login on first use, and one new login when the server answers 401 (expired token)
 - errors as exceptions that carry GNS3's own message (`GNS3NotFoundError`, `GNS3ConflictError`, ...)
 - a version gate for GNS3 3.1 features (`supports()`, `require()`)
+- GNS3 know-how as functions that return data: create a node with its settings applied and
+  read back, wait for a node status, port names and link checks, lookups by name
 - typed (`py.typed`); one dependency: httpx
 
 It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
@@ -79,6 +81,7 @@ AsyncGNS3Client(
 | Templates | `get_templates`, `get_template` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
 | Server | `get_version`, `server_version`, `supports`, `require`, `login` |
+| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_link`, `load_topology` (see below) |
 
 Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a method use
 `call()`, `request()` (the `httpx.Response`) or `stream()` (async only); all three log in and
@@ -94,6 +97,43 @@ async with gns3.stream("GET", "/notifications") as response:
 ```
 
 Paths are relative to `/v3`.
+
+### Nodes, links and lookups
+
+GNS3 drops node settings it does not know without an error, its template endpoint ignores
+everything but name and position, and links are addressed by adapter and port numbers. These
+helpers deal with that and return data (no printing, no retries you did not ask for):
+
+```python
+# Create from a template; name, position and settings applied and read back
+template = await gns3.find_template("Ubuntu Cloud Guest")
+created = await gns3.add_node(
+    project_id, template["template_id"], x=0, y=0, name="ops1",
+    properties={"ram": 8192, "hda_disk_image": "ops1.qcow2", "adapter_type": "virtio-net-pci"},
+)
+print(created.node["node_id"], created.unapplied)   # {} when GNS3 took every setting
+
+# Change settings later (node stopped); each goes top-level or under "properties"
+update = await gns3.update_node_properties(project_id, node_id, {"cpus": 4, "console_type": "vnc"})
+
+# Start and wait until GNS3 reports it (the device OS may need longer)
+await gns3.start_node(project_id, node_id)
+checks = await gns3.wait_for_node_status(project_id, node_id, "started")   # 0 = not yet
+
+# Links by port name or (adapter, port); check a change before making it
+topology = await gns3.load_topology(project_id)
+a, b = topology.port("R1", "GigabitEthernet0/0"), topology.port("SW1", "Ethernet3")
+if topology.find_link(a, b) is None:
+    topology.check_connect(a, b)             # GNS3LinkError: unknown port, port in use (.link_id)
+    await gns3.create_link(project_id, {"nodes": [a.api(), b.api()]})
+```
+
+| Module | What it has |
+|---|---|
+| `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
+| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `find_link`), `Port`, `link_spec`, `find_link` |
+| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template` |
+| `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
 
 ### Errors
 
@@ -117,6 +157,10 @@ except GNS3ConflictError as exc:
 | `GNS3NotFoundError` | 404 |
 | `GNS3ConflictError` | 409 |
 | `GNS3UnsupportedError` | `require()` on a server too old for the feature |
+| `GNS3LinkError` | a link change that cannot work (checked before sending); `.reason`, `.link_id`, `.available_names`, ... |
+| `GNS3NodeCreateTimeout` | `add_node`: GNS3 still busy and no single new node appeared; do not create again |
+| `GNS3NodePartiallyCreated` | `add_node`: the node exists, but renaming/placing or its settings failed; `.node`, `.step` |
+| `GNS3AmbiguousNameError` | a lookup by name found several objects |
 
 `GNS3APIError` is also an `httpx.HTTPStatusError`, so code that catches httpx errors keeps
 working. Connection errors and timeouts stay httpx exceptions (`httpx.ConnectError`,

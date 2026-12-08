@@ -5,6 +5,20 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.1] - 2026-12-08 - GNS3 Logic Moves from the Tools into `gns3v3`
+
+### Changed
+- **The GNS3 knowledge in the node, link and project tools now lives in `gns3v3` 0.2.0**
+  (GM-114), as functions that return data; the tools only format the results. Moved: node name
+  patterns (`*`, `R*`, `R[123]`, JSON lists), which node settings go top-level and which under
+  `properties` and which ones GNS3 ignored, create from a template with follow-up changes and
+  late-node recovery, switch port lists, waiting for a node status, link port names and numbers
+  with the checks before a link batch, and the fix command for GNS3 3.0.x "Permission denied"
+  on project delete. Tool output is unchanged.
+- `restart` checks for the stopped node right away instead of after 5 s, so a node that stops
+  at once restarts sooner.
+- `gns3-mcp` depends on `gns3v3>=0.2.0`.
+
 ## [0.62.0] - 2026-12-08 - GNS3 API Client Moves to the `gns3v3` Package
 
 ### Added

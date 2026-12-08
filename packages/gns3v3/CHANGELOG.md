@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+GNS3 knowledge from the gns3-mcp tools, as functions that return data (GM-114).
+
+- `gns3v3.nodes`: name patterns (`match_node_pattern`, `resolve_node_names`), where node
+  settings go (`NODE_UPDATE_TOP_LEVEL_FIELDS`, `split_node_properties`, `node_update_payload`)
+  and which ones GNS3 ignored (`find_unapplied_properties`), `switch_ports_mapping`,
+  `update_node_properties` (`NodeUpdate`), `wait_for_node_status`, and `add_node`: create from a
+  template, then name, place and configure the node, and find it by polling when GNS3 answers
+  too late (`CreatedNode`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`)
+- `gns3v3.links`: `Topology` (port names and numbers, ports in use, `check_connect`,
+  `check_disconnect`, `find_link`), `Port`, `link_spec`, `GNS3LinkError` with a `reason`
+- `gns3v3.find`: `find_project`, `find_node`, `find_template` by exact name
+  (`GNS3AmbiguousNameError` for duplicate project names)
+- `gns3v3.projects`: `delete_failure_hint` for the "Permission denied" bugs of GNS3 3.0.x
+- client methods for the above, so the blocking `GNS3Client` has them too: `add_node`,
+  `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`,
+  `find_template`, `find_link`, `load_topology`
+
 ## 0.1.0
 
 First release: the GNS3 API client of gns3-mcp 0.61, published on its own.

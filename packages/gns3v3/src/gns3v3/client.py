@@ -16,6 +16,9 @@ from typing import Any
 
 import httpx
 
+from . import find as _find
+from . import links as _links
+from . import nodes as _nodes
 from .errors import GNS3UnsupportedError, api_error
 from .version import ServerVersion, required_version
 
@@ -514,3 +517,85 @@ class AsyncGNS3Client:
         """
         response = await self.request("GET", f"/symbols/{_quote(symbol_id)}/raw")
         return response.content
+
+    # ---- lookups and checked operations (gns3v3.find, .nodes, .links) ---------------------
+
+    async def find_project(self, name: str) -> dict[str, Any] | None:
+        """The project with this exact name, or None (GNS3AmbiguousNameError if several)"""
+        return await _find.find_project(self, name)
+
+    async def find_node(self, project_id: str, name: str) -> dict[str, Any] | None:
+        """The node with this exact name in an opened project, or None"""
+        return await _find.find_node(self, project_id, name)
+
+    async def find_template(self, name: str) -> dict[str, Any] | None:
+        """The template with this exact name, or None"""
+        return await _find.find_template(self, name)
+
+    async def load_topology(self, project_id: str) -> _links.Topology:
+        """Nodes, links and port usage of an opened project (see gns3v3.links.Topology)"""
+        return await _links.Topology.load(self, project_id)
+
+    async def find_link(
+        self,
+        project_id: str,
+        node_a: str,
+        port_a: _links.PortSpec,
+        node_b: str,
+        port_b: _links.PortSpec,
+    ) -> dict[str, Any] | None:
+        """The link between two ports (name or (adapter, port) each), or None"""
+        return await _links.find_link(self, project_id, node_a, port_a, node_b, port_b)
+
+    async def add_node(
+        self,
+        project_id: str,
+        template_id: str,
+        x: int = 0,
+        y: int = 0,
+        name: str | None = None,
+        compute_id: str = "local",
+        properties: dict[str, Any] | None = None,
+        timeout: float = _nodes.DEFAULT_CREATE_TIMEOUT,
+        recovery_wait: float = _nodes.DEFAULT_RECOVERY_WAIT,
+    ) -> _nodes.CreatedNode:
+        """Create a node from a template with name, position and properties applied
+
+        See gns3v3.nodes.add_node: survives a slow first use of big templates, reports
+        properties GNS3 ignored (CreatedNode.unapplied).
+        """
+        return await _nodes.add_node(
+            self,
+            project_id,
+            template_id,
+            x=x,
+            y=y,
+            name=name,
+            compute_id=compute_id,
+            properties=properties,
+            timeout=timeout,
+            recovery_wait=recovery_wait,
+        )
+
+    async def update_node_properties(
+        self,
+        project_id: str,
+        node_id: str,
+        properties: dict[str, Any],
+        node_type: str | None = None,
+    ) -> _nodes.NodeUpdate:
+        """Change node settings (GNS3 names), each where GNS3 reads it; reports what did not stick"""
+        return await _nodes.update_node_properties(self, project_id, node_id, properties, node_type)
+
+    async def wait_for_node_status(
+        self,
+        project_id: str,
+        node_id: str,
+        status: str,
+        attempts: int = 12,
+        interval: float = _nodes.DEFAULT_POLL_INTERVAL,
+    ) -> int:
+        """Poll until the node reports `status`; number of checks it took, 0 if it did not come"""
+        return await _nodes.wait_for_node_status(
+            self, project_id, node_id, status, attempts=attempts, interval=interval
+        )

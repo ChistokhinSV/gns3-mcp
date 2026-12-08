@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.62.0 (MCP Server) / v0.1.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.62.1 (MCP Server) / v0.2.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.62.0 - GNS3 API client moved to the `gns3v3` package in `packages/gns3v3` (GM-113)
+**Latest Release:** v0.62.1 - GNS3 logic moved from the MCP tools into `gns3v3` 0.2.0 (GM-114)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.62.0)
+### Recent Changes (v0.26.0 - v0.62.1)
+
+**v0.62.1** - gns3v3 0.2.0 (GM-114): GNS3 logic moved out of the tools into data-returning library code. `gns3v3.nodes` (name patterns, `NODE_UPDATE_TOP_LEVEL_FIELDS`, property split + unapplied detection, `add_node` = create from template + name/position + follow-up PUT + late-node recovery, `update_node_properties`, `wait_for_node_status`), `gns3v3.links` (`Topology`: ports by name/number, port-in-use, `check_connect`/`check_disconnect`, `find_link` either direction), `gns3v3.find` (project/node/template by name, `GNS3AmbiguousNameError`), `gns3v3.projects.delete_failure_hint`. New errors `GNS3LinkError(reason)`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated(step)` (original error as `__cause__`). Client methods `add_node`, `update_node_properties`, `wait_for_node_status`, `find_*`, `load_topology`. MCP keeps the wording only: `LinkValidator(Topology)` rewords errors, `create_node_impl` maps the exceptions to the old responses. Restart now checks status at 0/5/10/15 s (was 5/10/15)
 
 **v0.62.0** - `packages/gns3v3` = PyPI `gns3v3` 0.1.0 (GM-113; epic GM-112: library GM-113..117 + 3.1 support GM-120, collection `chistokhinsv.gns3v3` GM-118): `AsyncGNS3Client` (one `request()` path, login on first use, one re-login on 401; `call`/`stream`), blocking `GNS3Client` (private event loop, methods generated from the async class, refuses a running loop), errors `GNS3APIError(GNS3Error, httpx.HTTPStatusError)` + 401/403/404/409 subclasses with GNS3's `detail`, version gate `FEATURES`/`ServerVersion`/`supports`/`require` (3.1 features, prereleases count). `gns3_mcp/server/gns3_client.py` = subclass keeping is_connected/connection_error, `authenticate()` retry loop, RuntimeError texts (unavailable, links), README semantics. Root dep `gns3v3>=0.1.0` + `[tool.uv.sources]` path (editable; not a uv workspace), requirements `-e ./packages/gns3v3`, Dockerfile installs the local copy, `prepare_mcpb.py` copies `gns3v3/` into the bundle and swaps the dep for httpx (bundle needs no PyPI gns3v3). Release workflow builds + `twine upload --skip-existing` gns3v3 before gns3-mcp. Bump gns3v3 by hand (pyproject + `__init__` + its CHANGELOG + root floor); test_packaging checks they agree
 
@@ -67,7 +69,7 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - `node set`: new `hda_disk_image`, `hdb_disk_image`, `cdrom_image`, `options`; `properties` passthrough; warns on dropped values; GNS3 error reasons surfaced
 - Fixed silently dropped `console_type` (QEMU etc.) and switch `ports`
 - `project close` 204 handled; `link batch` switch port names; `console` wait-only `send_and_wait` in batch
-- GNS3 v3 NodeUpdate top-level fields are listed in `NODE_UPDATE_TOP_LEVEL_FIELDS` (node_tools.py); everything else is nested under `properties`
+- GNS3 v3 NodeUpdate top-level fields are listed in `NODE_UPDATE_TOP_LEVEL_FIELDS` (`gns3v3.nodes`, was node_tools.py); everything else is nested under `properties`
 - GM-90: `build_http_app()` in main.py is the ONLY way to build the HTTP/SSE app (cli.py + main.py); `MCP_API_KEY` required, `GET /health` open; endpoint `/mcp`
 
 **v0.54.0** - GNS3 notification stream support
@@ -454,6 +456,7 @@ claude mcp add --transport stdio gns3-mcp --scope user -- `
 3. Every call goes through `request()` (auth + 401 retry); return parsed JSON via `call()`
 4. Tests: `packages/gns3v3/tests` (FakeGNS3, no lab); `mypy --strict packages/gns3v3/src/gns3v3` must stay clean
 5. A library change that gns3-mcp needs = bump gns3v3 (pyproject, `__init__`, CHANGELOG) and the root `gns3v3>=` floor
+6. GNS3 knowledge (what GNS3 drops, ports, waits, lookups) goes in the gns3v3 submodules (`nodes`, `links`, `find`, `projects`) as functions taking the client first + a delegate method on `AsyncGNS3Client`; they return data and raise `GNS3Error` subclasses. MCP tools only word results and errors
 
 ### Update Console Manager
 

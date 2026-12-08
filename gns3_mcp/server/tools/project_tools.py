@@ -7,6 +7,7 @@ import json
 from typing import TYPE_CHECKING
 
 from error_utils import create_error_response, project_not_found_error
+from gns3v3.projects import delete_failure_hint
 from models import ErrorCode, ProjectInfo
 from tools.node_tools import _http_error_detail
 
@@ -285,17 +286,6 @@ async def delete_project_impl(
     return json.dumps(result, indent=2), project_id
 
 
-# GM-104: deleting a project fails with "[Errno 13] Permission denied" on GNS3 3.0.x / 2.2.x when
-# - a deleted node's folder was left at mode 0200 (its deletion raced a checksum write;
-#   gns3-server PR #2876), or
-# - Docker containers left root-owned files in their node folders (issue #2764, PR #2874).
-# Both are fixed in GNS3 3.1. The MCP has no file access on the GNS3 server, so it says how:
-# give everything back to the project folder's owner, then add the owner's missing permissions.
-# `chown -R` does not follow symbolic links (coreutils forces -P), so container links that point
-# at absolute paths cannot reach files outside the project.
-_PERMISSION_DENIED = ("permission denied", "errno 13")
-
-
 def _delete_error(
     name: str,
     e: Exception,
@@ -306,18 +296,11 @@ def _delete_error(
     details = _http_error_detail(e)
     context: dict[str, str | None] = {"project_name": name, "project_id": project_id}
     suggested = "Check that GNS3 is reachable and see its server log"
-    if any(marker in details.lower() for marker in _PERMISSION_DENIED):
-        target = f"'{project_path}'" if project_path else "<project directory from details>"
-        fix = f"sudo chown -Rh --reference={target} {target} && sudo chmod -R u+rwX {target}"
-        context["fix_command"] = fix
-        suggested = (
-            "GNS3 cannot remove something inside the project folder. GNS3 3.0.x and 2.2.x leave "
-            "a deleted node's folder at mode 0200 (gns3-server PR #2876), and Docker nodes leave "
-            "root-owned files (PR #2874); both are fixed in GNS3 3.1. On the GNS3 server run "
-            f"`{fix}` to give everything back to the project folder's owner, then delete the "
-            "project again. GNS3 stops at the first such file: files before it may already be "
-            "gone, and the project stays listed until a delete succeeds."
-        )
+    # GM-104: "Permission denied" from GNS3 3.0.x / 2.2.x bugs; gns3v3 knows the fix command
+    hint = delete_failure_hint(details, project_path)
+    if hint:
+        context["fix_command"] = hint.fix_command
+        suggested = hint.advice
     return create_error_response(
         error=f"Failed to delete project '{name}'",
         error_code=error_code,
