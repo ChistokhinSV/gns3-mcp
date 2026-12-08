@@ -5,6 +5,27 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.0] - 2026-12-08 - GNS3 API Client Moves to the `gns3v3` Package
+
+### Added
+- **`gns3v3`: the GNS3 v3 API client as its own PyPI package** (GM-113), kept in this repo
+  under `packages/gns3v3`, so other tools (the planned `chistokhinsv.gns3v3` Ansible collection)
+  can use it. Async `AsyncGNS3Client` and blocking `GNS3Client` with the same methods; one
+  request path (`request()`/`call()`/`stream()`) that logs in on first use and logs in again on
+  a 401; exceptions with GNS3's message (`GNS3NotFoundError`, `GNS3ConflictError`, ...), which
+  are also `httpx.HTTPStatusError`; a version gate for GNS3 3.1 features (`supports()`,
+  `require()`). Typed (`mypy --strict` clean), 30 tests against an in-memory fake server.
+
+### Changed
+- `gns3_mcp/server/gns3_client.py` is now a thin subclass of `gns3v3.AsyncGNS3Client` that keeps
+  the server's connection status, the retry loop of `authenticate()`, and its error messages.
+  Tools behave as before, with two differences: an API call made while not logged in now tries
+  one login instead of failing at once, and API error text now includes GNS3's own message.
+- `gns3-mcp` depends on `gns3v3>=0.1.0`. The MCPB bundle and the Docker image carry the
+  library from the same commit (no PyPI download); the release workflow publishes `gns3v3`
+  before `gns3-mcp` (`--skip-existing` when its version did not change).
+- `just test`, `lint`, `format` and `type-check` include `packages/gns3v3`.
+
 ## [0.61.2] - 2026-12-08 - Unused `fastapi` Dependency Removed
 
 ### Removed

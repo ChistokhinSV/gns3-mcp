@@ -51,6 +51,7 @@ Thumbs.db
 mcp-server/lib/
 # Copied source code (built by Just)
 mcp-server/gns3_mcp/
+mcp-server/gns3v3/
 # Note: mcp-server/mcp-server.mcpb is committed (built by pre-commit hook)
 # But ignore any other .mcpb files
 !mcp-server/mcp-server.mcpb

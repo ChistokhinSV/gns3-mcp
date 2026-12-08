@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gns3-mcp"
-version = "0.61.2"
+version = "0.62.0"
 description = "GNS3 lab automation MCP server with AI agent integration"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,6 +34,7 @@ dependencies = [
     "python-dotenv>=1.2.1",
     "cairosvg>=2.8.2",
     "tabulate>=0.9.0",
+    "gns3v3>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -64,7 +65,13 @@ Changelog = "https://github.com/ChistokhinSV/gns3-mcp/blob/master/CHANGELOG.md"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["gns3_mcp*"]
-exclude = ["tests*", "mcp-server*", "skill*", "ssh-proxy*", "docs*", "data*", ".github*"]
+exclude = ["tests*", "mcp-server*", "skill*", "ssh-proxy*", "docs*", "data*", ".github*", "packages*"]
+
+# gns3v3 (the GNS3 API client) is a separate PyPI package kept in this repo (GM-113).
+# Installs from PyPI get it as a normal dependency; uv in this repo uses the local copy.
+# The MCPB bundle and the Docker image copy the local source too (prepare_mcpb.py, Dockerfile).
+[tool.uv.sources]
+gns3v3 = { path = "packages/gns3v3", editable = true }
 
 # Non-Python files the server reads at runtime; without this the wheel shipped
 # no instructions.md and PyPI/uvx installs sent empty server instructions (GM-94)

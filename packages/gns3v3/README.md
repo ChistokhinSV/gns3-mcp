@@ -1,0 +1,157 @@
+# gns3v3
+
+Python client for the [GNS3](https://www.gns3.com/) v3 REST API: projects, nodes, links,
+templates, drawings and files on a GNS3 3.0 or 3.1 server.
+
+- async (`AsyncGNS3Client`, httpx) and blocking (`GNS3Client`) clients with the same methods
+- JWT login on first use, and one new login when the server answers 401 (expired token)
+- errors as exceptions that carry GNS3's own message (`GNS3NotFoundError`, `GNS3ConflictError`, ...)
+- a version gate for GNS3 3.1 features (`supports()`, `require()`)
+- typed (`py.typed`); one dependency: httpx
+
+It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
+its own so other tools (Ansible modules, scripts) can use it too.
+
+## Install
+
+```bash
+pip install gns3v3
+```
+
+Python 3.10 or newer.
+
+## Usage
+
+### Async
+
+```python
+import asyncio
+from gns3v3 import AsyncGNS3Client
+
+async def main() -> None:
+    async with AsyncGNS3Client("192.0.2.10", 80, "admin", "lab-password") as gns3:
+        for project in await gns3.get_projects():
+            print(project["name"], project["status"])
+
+        project = await gns3.create_project("demo")
+        await gns3.open_project(project["project_id"])
+
+asyncio.run(main())
+```
+
+### Blocking
+
+`GNS3Client` takes the same arguments and has the same methods, without `await`. It runs
+its own event loop, so do not use it inside async code (it raises `RuntimeError` there; use
+`AsyncGNS3Client`).
+
+```python
+from gns3v3 import GNS3Client
+
+with GNS3Client("192.0.2.10", 80, "admin", "lab-password") as gns3:
+    project = next(p for p in gns3.get_projects() if p["name"] == "demo")
+    for node in gns3.get_nodes(project["project_id"]):
+        print(node["name"], node["status"], node["console"])
+```
+
+### Connection options
+
+```python
+AsyncGNS3Client(
+    host="gns3.example.net",
+    port=443,
+    username="admin",
+    password="lab-password",
+    use_https=True,
+    verify_ssl=True,      # False for a self-signed certificate
+    timeout=30.0,         # seconds, per request
+    token=None,           # reuse a JWT you already have; a 401 still logs in again
+)
+```
+
+### Methods
+
+| Area | Methods |
+|---|---|
+| Projects | `get_projects`, `create_project`, `open_project`, `close_project`, `delete_project`, `get_snapshots`, `get_project_file`, `write_project_file` |
+| Nodes | `get_nodes`, `create_node_from_template`, `update_node`, `delete_node`, `start_node`, `stop_node`, `suspend_node`, `reload_node`, `get_node_file`, `write_node_file` |
+| Links | `get_links`, `create_link`, `delete_link` |
+| Templates | `get_templates`, `get_template` |
+| Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
+| Server | `get_version`, `server_version`, `supports`, `require`, `login` |
+
+Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a method use
+`call()`, `request()` (the `httpx.Response`) or `stream()` (async only); all three log in and
+retry a 401 the same way:
+
+```python
+computes = await gns3.call("GET", "/computes")
+await gns3.call("POST", f"/projects/{project_id}/nodes/{node_id}/duplicate", json={"x": 0, "y": 0})
+
+async with gns3.stream("GET", "/notifications") as response:
+    async for line in response.aiter_lines():
+        print(line)
+```
+
+Paths are relative to `/v3`.
+
+### Errors
+
+```python
+from gns3v3 import GNS3ConflictError, GNS3Error, GNS3NotFoundError
+
+try:
+    await gns3.delete_node(project_id, node_id)
+except GNS3NotFoundError:
+    pass                                  # already gone
+except GNS3ConflictError as exc:
+    print(exc.detail)                     # GNS3's reason, e.g. the node must be stopped
+```
+
+| Exception | When |
+|---|---|
+| `GNS3Error` | base class of everything below |
+| `GNS3APIError` | any HTTP error answer; `.status_code`, `.method`, `.path`, `.detail`, `.response` |
+| `GNS3AuthError` | 401 after a new login (wrong user or password) |
+| `GNS3PermissionError` | 403 |
+| `GNS3NotFoundError` | 404 |
+| `GNS3ConflictError` | 409 |
+| `GNS3UnsupportedError` | `require()` on a server too old for the feature |
+
+`GNS3APIError` is also an `httpx.HTTPStatusError`, so code that catches httpx errors keeps
+working. Connection errors and timeouts stay httpx exceptions (`httpx.ConnectError`,
+`httpx.TimeoutException`); a timeout's message says which limit ran out.
+
+### GNS3 3.1 features
+
+GNS3 3.1 adds refresh tokens, API keys, batch node and link calls, project sharing and more.
+Check the server before you use one:
+
+```python
+if await gns3.supports("nodes_batch"):
+    ...
+await gns3.require("api_keys")            # GNS3UnsupportedError on 3.0
+
+version = await gns3.server_version()     # ServerVersion(major=3, minor=0, patch=6, ...)
+version.at_least(3, 1)
+```
+
+`gns3v3.FEATURES` lists the feature names and the version each needs. A prerelease such as
+3.1.0a8 counts as 3.1.
+
+## Development
+
+The package lives in the [gns3-mcp](https://github.com/ChistokhinSV/gns3-mcp) repository,
+in `packages/gns3v3`.
+
+```bash
+pip install -e "packages/gns3v3" pytest pytest-asyncio
+pytest packages/gns3v3/tests
+mypy --strict packages/gns3v3/src/gns3v3
+```
+
+Tests run against an in-memory fake GNS3 server (`tests/fake_gns3.py`); no lab is needed.
+
+## License
+
+MIT

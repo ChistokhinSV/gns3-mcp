@@ -659,11 +659,12 @@ wheels = [
 
 [[package]]
 name = "gns3-mcp"
-version = "0.61.2"
+version = "0.62.0"
 source = { editable = "." }
 dependencies = [
     { name = "cairosvg" },
     { name = "fastmcp" },
+    { name = "gns3v3" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "python-dotenv" },
@@ -691,6 +692,7 @@ requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=25.9.0" },
     { name = "cairosvg", specifier = ">=2.8.2" },
     { name = "fastmcp", specifier = ">=2.13.0.2" },
+    { name = "gns3v3", editable = "packages/gns3v3" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18.2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.3.0" },
@@ -706,6 +708,17 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'http'", specifier = ">=0.30.0" },
 ]
 provides-extras = ["dev", "http"]
+
+[[package]]
+name = "gns3v3"
+version = "0.1.0"
+source = { editable = "packages/gns3v3" }
+dependencies = [
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "httpx", specifier = ">=0.28.1" }]
 
 [[package]]
 name = "h11"

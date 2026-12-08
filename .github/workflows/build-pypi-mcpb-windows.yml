@@ -61,7 +61,7 @@ jobs:
           } finally {
             $zip.Dispose()
           }
-          foreach ($required in 'manifest.json', 'pyproject.toml', 'gns3_mcp_server.py', 'gns3_mcp/cli.py', 'gns3_mcp/server/main.py') {
+          foreach ($required in 'manifest.json', 'pyproject.toml', 'gns3_mcp_server.py', 'gns3_mcp/cli.py', 'gns3_mcp/server/main.py', 'gns3v3/client.py') {
             if ($names -notcontains $required) {
               Write-Host "ERROR: $required missing from .mcpb"
               exit 1
@@ -106,6 +106,18 @@ jobs:
           Get-ChildItem dist\
           # The server reads instructions.md at runtime; it was missing from every wheel before 0.56.3
           python -c "import glob, sys, zipfile; names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist(); ok = 'gns3_mcp/server/instructions.md' in names; print('instructions.md in wheel:', ok); sys.exit(0 if ok else 1)"
+
+      # gns3-mcp depends on gns3v3 (packages/gns3v3) from PyPI, so a new gns3v3 version must be
+      # there first. --skip-existing: most releases do not change the library's version
+      - name: Build and publish gns3v3 to PyPI
+        if: steps.version.outputs.is_tagged == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          python -m build packages/gns3v3 --outdir dist-gns3v3
+          Get-ChildItem dist-gns3v3\
+          python -m twine upload --skip-existing dist-gns3v3\*
 
       - name: Publish to PyPI
         if: steps.version.outputs.is_tagged == 'true'

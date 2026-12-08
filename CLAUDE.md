@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.61.2 (MCP Server) / v0.3.0 (SSH Proxy)
+## Current Version: v0.62.0 (MCP Server) / v0.1.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.61.2 - unused `fastapi` dependency removed (GM-119); v0.61.1 removed `docker` (GM-111)
+**Latest Release:** v0.62.0 - GNS3 API client moved to the `gns3v3` package in `packages/gns3v3` (GM-113)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.61.2)
+### Recent Changes (v0.26.0 - v0.62.0)
+
+**v0.62.0** - `packages/gns3v3` = PyPI `gns3v3` 0.1.0 (GM-113; epic GM-112: library GM-113..117 + 3.1 support GM-120, collection `chistokhinsv.gns3v3` GM-118): `AsyncGNS3Client` (one `request()` path, login on first use, one re-login on 401; `call`/`stream`), blocking `GNS3Client` (private event loop, methods generated from the async class, refuses a running loop), errors `GNS3APIError(GNS3Error, httpx.HTTPStatusError)` + 401/403/404/409 subclasses with GNS3's `detail`, version gate `FEATURES`/`ServerVersion`/`supports`/`require` (3.1 features, prereleases count). `gns3_mcp/server/gns3_client.py` = subclass keeping is_connected/connection_error, `authenticate()` retry loop, RuntimeError texts (unavailable, links), README semantics. Root dep `gns3v3>=0.1.0` + `[tool.uv.sources]` path (editable; not a uv workspace), requirements `-e ./packages/gns3v3`, Dockerfile installs the local copy, `prepare_mcpb.py` copies `gns3v3/` into the bundle and swaps the dep for httpx (bundle needs no PyPI gns3v3). Release workflow builds + `twine upload --skip-existing` gns3v3 before gns3-mcp. Bump gns3v3 by hand (pyproject + `__init__` + its CHANGELOG + root floor); test_packaging checks they agree
 
 **v0.61.2** - `fastapi` dropped from deps/requirements.txt/Dockerfile (GM-119): not imported by `gns3_mcp`; FastMCP 2.13.0.2 (floor) and 4.x (fastmcp-slim) don't require it, 3.x/4.x mention it only in a docstring; HTTP app = starlette (via `mcp`) + uvicorn. Installs also lose annotated-doc. `NOT_IMPORTED` in test_packaging is now empty
 
@@ -258,6 +260,7 @@ All linting configuration centralized in [pyproject.toml](pyproject.toml):
 ```
 008. GNS3 MCP/
 ├── gns3_mcp/                    # Package source (PyPI gns3-mcp)
+├── packages/gns3v3/             # PyPI gns3v3: GNS3 v3 API client (src/gns3v3, tests/, own README/CHANGELOG)
 │   ├── cli.py                   # `gns3-mcp` entry point, env/.env loading
 │   └── server/                  # main.py (15 tools, build_http_app), gns3_client.py, tools/, ...
 ├── mcp-server/                  # MCPB bundle (Claude Desktop)
@@ -446,11 +449,11 @@ claude mcp add --transport stdio gns3-mcp --scope user -- `
 
 ### Modify GNS3 API Client
 
-1. Edit `mcp-server/server/gns3_client.py`
-2. Refer to https://apiv3.gns3.net/ (or the server's `/openapi.json`) for API endpoints
-3. Use `httpx` async client
-4. Return parsed JSON, not raw responses
-5. Test changes before packaging
+1. Endpoints go in `packages/gns3v3/src/gns3v3/client.py` (`AsyncGNS3Client`; the sync client picks new public coroutines up by itself). MCP-only behaviour (connection status, error texts) stays in `gns3_mcp/server/gns3_client.py`
+2. Refer to https://apiv3.gns3.net/ (or the server's `/openapi.json`) for API endpoints; 3.1-only endpoints get a `FEATURES` entry and `require()`
+3. Every call goes through `request()` (auth + 401 retry); return parsed JSON via `call()`
+4. Tests: `packages/gns3v3/tests` (FakeGNS3, no lab); `mypy --strict packages/gns3v3/src/gns3v3` must stay clean
+5. A library change that gns3-mcp needs = bump gns3v3 (pyproject, `__init__`, CHANGELOG) and the root `gns3v3>=` floor
 
 ### Update Console Manager
 

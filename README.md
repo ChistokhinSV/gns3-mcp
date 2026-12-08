@@ -741,6 +741,7 @@ For more details, see [docs/DOCKER_HUB.md](docs/DOCKER_HUB.md).
 - **[CHANGELOG.md](CHANGELOG.md)** - Version history and release notes
 - **[plugin/](plugin/README.md)** - Claude plugin for Claude Code and Cowork: server + `gns3-lab-automation` skill
 - **[skill-plugin/](skill-plugin/README.md)** - skill-only plugin (GNS3 Lab Guide) for Anthropic's plugin directory
+- **[packages/gns3v3/](packages/gns3v3/README.md)** - `gns3v3`, the GNS3 v3 API client this server uses, also on PyPI for your own scripts
 - **[DEPLOYMENT.md](DEPLOYMENT.md)** - SSH proxy deployment instructions
 - **[PORTABLE_SETUP.md](PORTABLE_SETUP.md)** - Windows service setup
 - **[ERROR_CODES.md](ERROR_CODES.md)** - Error codes returned by tools

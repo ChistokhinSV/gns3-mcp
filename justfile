@@ -24,39 +24,38 @@ install:
 
 # Run unit tests
 test *ARGS='':
-    pytest tests/unit -v --tb=short --cov=gns3_mcp --cov-report=term-missing {{ ARGS }}
+    pytest tests/unit packages/gns3v3/tests -v --tb=short --cov=gns3_mcp --cov=gns3v3 --cov-report=term-missing {{ ARGS }}
 
 # Run all tests (including integration)
 test-all:
-    pytest tests/ -v --tb=short --cov=gns3_mcp --cov-report=term-missing
+    pytest tests/ packages/gns3v3/tests -v --tb=short --cov=gns3_mcp --cov=gns3v3 --cov-report=term-missing
 
 # Lint code (with auto-fix)
 lint:
     ruff check gns3_mcp/ --fix
     ruff check tests/ --fix
+    ruff check packages/gns3v3/ --fix
 
 # Lint without fixes (CI mode)
 lint-check:
     ruff check gns3_mcp/
     ruff check tests/
+    ruff check packages/gns3v3/
 
 # Format code
 format:
-    ruff format gns3_mcp/
-    ruff format tests/
-    black gns3_mcp/
-    black tests/
+    ruff format gns3_mcp/ tests/ packages/gns3v3/
+    black gns3_mcp/ tests/ packages/gns3v3/
 
 # Check formatting without changes (CI mode)
 format-check:
-    ruff format --check gns3_mcp/
-    ruff format --check tests/
-    black --check gns3_mcp/
-    black --check tests/
+    ruff format --check gns3_mcp/ tests/ packages/gns3v3/
+    black --check gns3_mcp/ tests/ packages/gns3v3/
 
 # Type check with mypy (non-blocking - lenient mode)
 type-check:
     -mypy gns3_mcp/
+    mypy --strict packages/gns3v3/src/gns3v3
     @echo "[INFO] Mypy check complete (non-blocking in dev mode)"
 
 # Clean build artifacts and caches
@@ -64,7 +63,7 @@ clean:
     powershell -Command "if (Test-Path mcp-server/lib) { Remove-Item -Path mcp-server/lib -Recurse -Force }"
     powershell -Command "if (Test-Path mcp-server/venv) { Remove-Item -Path mcp-server/venv -Recurse -Force }"
     powershell -Command "if (Test-Path mcp-server/.venv) { Remove-Item -Path mcp-server/.venv -Recurse -Force }"
-    powershell -Command "if (Test-Path mcp-server/gns3_mcp) { Remove-Item -Path mcp-server/gns3_mcp -Recurse -Force }"
+    powershell -Command "foreach ($d in 'mcp-server/gns3_mcp','mcp-server/gns3v3') { if (Test-Path $d) { Remove-Item -Path $d -Recurse -Force } }"
     powershell -Command "foreach ($f in 'mcp-server/pyproject.toml','mcp-server/uv.lock','mcp-server/mcp-server.mcpb') { if (Test-Path $f) { Remove-Item -Path $f -Force } }"
     powershell -Command "if (Test-Path dist) { Remove-Item -Path dist -Recurse -Force }"
     powershell -Command "Get-ChildItem -Path . -Include __pycache__,*.pyc,*.egg-info,.pytest_cache,.ruff_cache,.mypy_cache -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"

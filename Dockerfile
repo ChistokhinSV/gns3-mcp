@@ -27,6 +27,10 @@ RUN uv pip install --system \
     tabulate>=0.9.0 \
     uvicorn[standard]>=0.34.0
 
+# GNS3 API client (packages/gns3v3, published as gns3v3) from this commit, not from PyPI
+COPY packages/gns3v3/ ./packages/gns3v3/
+RUN uv pip install --system ./packages/gns3v3
+
 # Copy application code and setup
 COPY gns3_mcp/ ./gns3_mcp/
 COPY pyproject.toml ./

@@ -102,14 +102,55 @@ def _load_prepare_mcpb():
 
 
 def test_bundle_pyproject_follows_root():
+    """The bundle installs the root's deps, but gns3v3 travels as source (GM-113)"""
     with open(ROOT / "pyproject.toml", "rb") as f:
         root = tomllib.load(f)
+    prepare = _load_prepare_mcpb()
 
-    rendered = tomllib.loads(_load_prepare_mcpb().bundle_pyproject(root))
+    rendered = tomllib.loads(prepare.bundle_pyproject(root))
+    deps = rendered["project"]["dependencies"]
 
     assert rendered["project"]["version"] == root["project"]["version"]
-    assert rendered["project"]["dependencies"] == root["project"]["dependencies"]
     assert rendered["tool"]["uv"]["package"] is False
+    names = [prepare.requirement_name(d) for d in deps]
+    assert "gns3v3" not in names
+    assert len(names) == len(set(names))
+    for dep in root["project"]["dependencies"]:
+        if prepare.requirement_name(dep) != "gns3v3":
+            assert dep in deps
+    assert "httpx" in names  # gns3v3's own dependency
+
+
+def test_bundle_swaps_local_package_for_its_dependencies():
+    root = {
+        "project": {
+            "version": "1.0.0",
+            "requires-python": ">=3.10",
+            "dependencies": ["a>=1", "gns3v3>=0.1", "b"],
+        }
+    }
+    local = {"gns3v3": {"project": {"dependencies": ["A>=2", "c[x]>=3"]}}}
+
+    deps = _load_prepare_mcpb().bundle_dependencies(root, local)
+
+    assert deps == ["a>=1", "c[x]>=3", "b"]  # the root's own pin wins
+
+
+def test_in_repo_gns3v3_satisfies_the_root_requirement():
+    """gns3-mcp on PyPI pulls gns3v3 from PyPI: the in-repo version must be the one it asks for"""
+    from packaging.requirements import Requirement
+
+    with open(ROOT / "packages" / "gns3v3" / "pyproject.toml", "rb") as f:
+        version = tomllib.load(f)["project"]["version"]
+    init = (ROOT / "packages" / "gns3v3" / "src" / "gns3v3" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    assert f'__version__ = "{version}"' in init
+
+    with open(ROOT / "pyproject.toml", "rb") as f:
+        deps = tomllib.load(f)["project"]["dependencies"]
+    (requirement,) = [Requirement(d) for d in deps if Requirement(d).name == "gns3v3"]
+    assert requirement.specifier.contains(version)
 
 
 def test_manifest_uses_uv_runtime_and_env_credentials():
