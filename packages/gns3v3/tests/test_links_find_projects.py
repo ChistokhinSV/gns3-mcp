@@ -81,6 +81,29 @@ class TestChecks:
             topology.check_disconnect("L9")
         assert info.value.reason == GNS3LinkError.LINK_NOT_FOUND
 
+    def test_link_ports_name_both_ends(self, topology: Topology) -> None:
+        assert topology.link_ports(LINKS[0]) == [
+            topology.port("R1", "Gi0/0"),
+            topology.port("SW1", "Ethernet2"),
+        ]
+        # no port list: GNS3's label, else numbers; an unknown node is left out
+        link = {
+            "nodes": [
+                {
+                    "node_id": "id-cloud",
+                    "adapter_number": 0,
+                    "port_number": 1,
+                    "label": {"text": "eth1"},
+                },
+                {"node_id": "id-cloud", "adapter_number": 0, "port_number": 2},
+                {"node_id": "id-gone", "adapter_number": 0, "port_number": 0},
+            ]
+        }
+        assert [(p.node_name, p.name) for p in topology.link_ports(link)] == [
+            ("Cloud1", "eth1"),
+            ("Cloud1", "adapter0/port2"),
+        ]
+
     def test_find_link_either_direction(self, topology: Topology) -> None:
         r1, sw2 = topology.port("R1", "Gi0/0"), topology.port("SW1", "Ethernet2")
         assert topology.find_link(sw2, r1) is LINKS[0]

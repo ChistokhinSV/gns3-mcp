@@ -692,6 +692,32 @@ class TestLinkBatchInOrder:
         assert link_spec["nodes"][0] == {"node_id": "r", "adapter_number": 0, "port_number": 0}
 
     @pytest.mark.asyncio
+    async def test_disconnect_names_both_ends(self):
+        # GM-122: the entry said null for every node and port
+        gns3 = _link_batch_gns3()
+
+        result = json.loads(
+            await set_connection_impl(gns3, "p-1", [{"action": "disconnect", "link_id": "L1"}])
+        )
+
+        assert result["completed"] == [
+            {
+                "index": 0,
+                "action": "disconnect",
+                "link_id": "L1",
+                "node_a": "R1",
+                "node_b": "SW",
+                "port_a": 0,
+                "port_b": 0,
+                "adapter_a": 0,
+                "adapter_b": 0,
+                "port_a_name": "eth0",
+                "port_b_name": "Ethernet0",
+            }
+        ]
+        gns3.delete_link.assert_called_once_with("p-1", "L1")
+
+    @pytest.mark.asyncio
     async def test_two_connects_on_one_free_port_change_nothing(self):
         gns3 = _link_batch_gns3()
 

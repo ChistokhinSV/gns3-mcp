@@ -8,6 +8,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from error_utils import create_error_response
+from gns3v3.links import Port
 from link_validator import LinkValidator
 from models import (
     CompletedOperation,
@@ -115,6 +116,18 @@ async def get_links_impl(gns3: "IGns3Client", project_id: str) -> str:
             suggested_action="Check that GNS3 server is running and a project is currently open",
             context={"project_id": project_id, "exception": str(e)},
         )
+
+
+def _disconnect_result(index: int, link_id: str, ends: List[Port]) -> CompletedOperation:
+    """A disconnect's entry with both ends named, like a connect's entry"""
+    fields: Dict[str, Any] = {}
+    # strict=False: an end whose node is gone is left out, so there can be fewer than two
+    for side, end in zip(("a", "b"), ends, strict=False):
+        fields[f"node_{side}"] = end.node_name
+        fields[f"adapter_{side}"] = end.adapter
+        fields[f"port_{side}"] = end.port
+        fields[f"port_{side}_name"] = end.name
+    return CompletedOperation(index=index, action="disconnect", link_id=link_id, **fields)
 
 
 async def set_connection_impl(
@@ -229,8 +242,11 @@ async def set_connection_impl(
                     op.node_a, op.node_b, port_a_num, port_b_num, adapter_a_num, adapter_b_num
                 )
             else:  # DisconnectOperation
-                resolved_ops.append({"op": op})
                 validation_error = validator.plan_disconnect(op.link_id)
+                # GM-122: name what the disconnect removes (GNS3 forgets it once deleted)
+                removed = validator.removed_links.get(op.link_id)
+                ends = validator.link_ports(removed) if removed and not validation_error else []
+                resolved_ops.append({"op": op, "ends": ends})
 
             if validation_error:
                 # Determine error code based on validation message
@@ -310,11 +326,13 @@ async def set_connection_impl(
                 else:  # Disconnect
                     await gns3.delete_link(current_project_id, op.link_id)
 
-                    completed.append(
-                        CompletedOperation(index=idx, action="disconnect", link_id=op.link_id)
-                    )
+                    ends = resolved["ends"]
+                    completed.append(_disconnect_result(idx, op.link_id, ends))
 
-                    logger.info(f"Disconnected link {op.link_id}")
+                    described = " <-> ".join(f"{e.node_name} {e.name}" for e in ends)
+                    logger.info(
+                        f"Disconnected link {op.link_id}" + (f" ({described})" if described else "")
+                    )
 
             except Exception as e:
                 # Execution failed (should be rare after validation)

@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.62.2 (MCP Server) / v0.2.1 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.62.3 (MCP Server) / v0.2.2 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.62.2 - `link batch` validates operations in order (GM-121, gns3v3 0.2.1)
+**Latest Release:** v0.62.3 - `link batch` disconnect entries name both ends (GM-122, gns3v3 0.2.2)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.62.2)
+### Recent Changes (v0.26.0 - v0.62.3)
+
+**v0.62.3** - `link batch` disconnect entry names the cable (GM-122, gns3v3 0.2.2): `Topology.link_ports(link)` -> `Port` per end (name from the node's port list, else GNS3 label, else `adapter<a>/port<p>`; unknown node left out). `set_connection_impl` reads the link `plan_disconnect` removed (`removed_links`) and fills `node_*`, `adapter_*`, `port_*`, `port_*_name` (were null). Root floor `gns3v3>=0.2.2`
 
 **v0.62.2** - `link batch` validates ops in order (GM-121, gns3v3 0.2.1): `Topology.apply_connect(a, b)` / `apply_disconnect(link_id)` check one change against the state earlier ones left, then record it (`links`, `link_ids`, `port_usage`; planned links `planned-N` + `"planned": True`, `is_planned`; `removed_links`). `LinkValidator.plan_connect` / `plan_disconnect` = validate + record, with MCP wording for a port taken / link removed earlier in the batch. disconnect + connect on one port now validates and runs in one batch; duplicate connect on one port and duplicate disconnect are refused before any change (were: execution failure after partial changes). Root floor `gns3v3>=0.2.1`
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- `Topology.link_ports(link)`: both ends of a link as `Port`s (node name, adapter and port
+  numbers, port name), in GNS3's order. The port name comes from the node's port list, else
+  GNS3's label on that end, else `adapter<a>/port<p>`; an end whose node is not in the node list
+  is left out. Use it on a link `apply_disconnect` returns to say which cable it removes (GM-122).
+
 ## 0.2.1
 
 Check a list of link changes in order (GM-121).

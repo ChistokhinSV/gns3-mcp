@@ -96,6 +96,8 @@ class Topology:
         ports_by_name: {node_name: {port name: (adapter, port)}}
         removed_links: {link_id: link} taken out by apply_disconnect
 
+    link_ports(link) names both ends of a link (node, adapter/port numbers, port name).
+
     The object does not follow changes made in GNS3 after it was built. To check a list of
     changes in order, call apply_connect / apply_disconnect for each: every call is checked
     against the links and ports the calls before it left, so a disconnect frees its ports for
@@ -215,6 +217,28 @@ class Topology:
             if any(end == wanted for end in _link_ends(link)):
                 return link
         return None
+
+    def link_ports(self, link: dict[str, Any]) -> list[Port]:
+        """The ends of a link as Ports, in GNS3's order
+
+        The port name comes from the node's port list, else GNS3's label on that end, else
+        "adapter<a>/port<p>". An end whose node is not in the node list is left out.
+        """
+        ports: list[Port] = []
+        for end in link.get("nodes", []):
+            node = self.node_ids.get(end.get("node_id", ""))
+            port = end.get("port_number")
+            if node is None or port is None:
+                continue
+            adapter = end.get("adapter_number", 0)
+            label = (end.get("label") or {}).get("text")
+            name = (
+                self.port_names.get(node["name"], {}).get((adapter, port))
+                or label
+                or f"adapter{adapter}/port{port}"
+            )
+            ports.append(Port(node["name"], node["node_id"], adapter, port, name))
+        return ports
 
     def is_planned(self, link_id: str) -> bool:
         """True for a link recorded by apply_connect (not in GNS3 yet)"""

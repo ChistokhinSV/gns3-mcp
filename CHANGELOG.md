@@ -5,6 +5,15 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.3] - 2026-12-08 - Disconnect Results Name the Cable
+
+### Fixed
+- **A `disconnect` in `link(action="batch")` says which cable it removed** (GM-122). Its entry
+  had `null` for every node and port; it now has `node_a`/`node_b`, `adapter_*`, `port_*` and
+  `port_*_name`, like a `connect` entry. The ends are read from the link list the batch is
+  checked against, before the link is deleted.
+- `gns3-mcp` depends on `gns3v3>=0.2.2` (`Topology.link_ports`).
+
 ## [0.62.2] - 2026-12-08 - Link Batch Checks Operations in Order
 
 ### Fixed
