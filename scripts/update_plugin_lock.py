@@ -24,6 +24,8 @@ PLUGIN = ROOT / "plugin"
 # The directory holds any non-image file above this size for a reviewer
 DIRECTORY_FILE_LIMIT = 256 * 1024
 RETRY_SECONDS = 15
+# Uploaded by one release (gns3v3 first): a new gns3-mcp may need the new gns3v3
+RELEASED_PACKAGES = ("gns3-mcp", "gns3v3")
 
 
 def set_version(version: str) -> None:
@@ -41,8 +43,11 @@ def set_version(version: str) -> None:
 
 def lock(wait: float) -> None:
     """uv lock in plugin/, retrying while PyPI does not serve the new release yet"""
-    # --refresh-package: a cached index page from before the upload would hide the release
-    cmd = ["uv", "lock", "--directory", str(PLUGIN), "--refresh-package", "gns3-mcp"]
+    # --refresh-package: a cached index page from before the upload would hide the release.
+    # Both packages of the release: uv caches a stale gns3v3 page for the whole wait too
+    cmd = ["uv", "lock", "--directory", str(PLUGIN)]
+    for package in RELEASED_PACKAGES:
+        cmd += ["--refresh-package", package]
     deadline = time.monotonic() + wait
     while True:
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
