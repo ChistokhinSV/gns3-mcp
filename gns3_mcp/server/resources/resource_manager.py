@@ -5,6 +5,7 @@ Handles URI routing and resource retrieval for MCP resource protocol.
 Routes resource URIs (ROUTES) to handler methods.
 """
 
+import inspect
 import json
 import re
 from typing import TYPE_CHECKING, Dict, List, Tuple
@@ -109,15 +110,18 @@ class ResourceManager(IResourceManager):
 
         return None, None
 
-    async def get_resource(self, uri: str) -> str:
+    async def get_resource(self, uri: str, format: str = "table") -> str:
         """
         Get resource by URI
 
         Args:
             uri: Resource URI
+            format: 'table' (default) or 'json'. Goes to handlers that build a table
+                (lists of projects, nodes, templates, sessions, proxies); the others
+                always answer JSON or text. A `?format=` in the URI wins.
 
         Returns:
-            JSON string with resource data or error
+            Resource data (table, JSON or text) or a JSON error
         """
         handler_name, params = self.parse_uri(uri)
 
@@ -138,6 +142,14 @@ class ResourceManager(IResourceManager):
                 {"error": "Handler not implemented", "handler": handler_name, "uri": uri}, indent=2
             )
 
+        # GM-128: query_resource took `format` but never passed it on, so node/project/template
+        # lists came back as tables for format="json"
+        params = params or {}
+        if "format" in inspect.signature(handler_method).parameters:
+            params.setdefault("format", format)
+        else:
+            params.pop("format", None)
+
         try:
             return await handler_method(**params)
         except Exception as e:
@@ -155,11 +167,11 @@ class ResourceManager(IResourceManager):
     # Project Resource Handlers
     # ========================================================================
 
-    async def list_projects(self) -> str:
+    async def list_projects(self, format: str = "table") -> str:
         """List all GNS3 projects with their statuses and IDs"""
         from .project_resources import list_projects_impl
 
-        return await list_projects_impl(self.app)
+        return await list_projects_impl(self.app, format=format)
 
     async def get_project(self, project_id: str) -> str:
         """Get project details"""
@@ -167,11 +179,11 @@ class ResourceManager(IResourceManager):
 
         return await get_project_impl(self.app, project_id)
 
-    async def list_nodes(self, project_id: str) -> str:
+    async def list_nodes(self, project_id: str, format: str = "table") -> str:
         """List nodes in project"""
         from .project_resources import list_nodes_impl
 
-        return await list_nodes_impl(self.app, project_id)
+        return await list_nodes_impl(self.app, project_id, format)
 
     async def get_node(self, project_id: str, node_id: str) -> str:
         """Get node details"""
@@ -185,11 +197,11 @@ class ResourceManager(IResourceManager):
 
         return await list_links_impl(self.app, project_id)
 
-    async def list_templates(self) -> str:
+    async def list_templates(self, format: str = "table") -> str:
         """List available templates"""
         from .project_resources import list_templates_impl
 
-        return await list_templates_impl(self.app)
+        return await list_templates_impl(self.app, format)
 
     async def list_drawings(self, project_id: str) -> str:
         """List drawings in project"""
@@ -245,11 +257,13 @@ class ResourceManager(IResourceManager):
     # Session Resource Handlers
     # ========================================================================
 
-    async def list_console_sessions(self, project_id: str | None = None) -> str:
+    async def list_console_sessions(
+        self, project_id: str | None = None, format: str = "table"
+    ) -> str:
         """List all active console sessions (optionally filtered by project_id)"""
         from .session_resources import list_console_sessions_impl
 
-        return await list_console_sessions_impl(self.app, project_id)
+        return await list_console_sessions_impl(self.app, project_id, format)
 
     async def get_console_session(self, node_name: str) -> str:
         """Get console session status"""
@@ -257,11 +271,11 @@ class ResourceManager(IResourceManager):
 
         return await get_console_session_impl(self.app, node_name)
 
-    async def list_ssh_sessions(self, project_id: str | None = None) -> str:
+    async def list_ssh_sessions(self, project_id: str | None = None, format: str = "table") -> str:
         """List all active SSH sessions (optionally filtered by project_id)"""
         from .session_resources import list_ssh_sessions_impl
 
-        return await list_ssh_sessions_impl(self.app, project_id)
+        return await list_ssh_sessions_impl(self.app, project_id, format)
 
     async def get_ssh_session(self, node_name: str) -> str:
         """Get SSH session status"""
@@ -287,17 +301,17 @@ class ResourceManager(IResourceManager):
 
         return await get_proxy_status_impl(self.app)
 
-    async def get_proxy_registry(self) -> str:
+    async def get_proxy_registry(self, format: str = "table") -> str:
         """Get proxy registry (discovered lab proxies)"""
         from .session_resources import get_proxy_registry_impl
 
-        return await get_proxy_registry_impl(self.app)
+        return await get_proxy_registry_impl(self.app, format)
 
-    async def list_proxy_sessions(self) -> str:
+    async def list_proxy_sessions(self, format: str = "table") -> str:
         """List all SSH proxy sessions"""
         from .session_resources import list_proxy_sessions_impl
 
-        return await list_proxy_sessions_impl(self.app)
+        return await list_proxy_sessions_impl(self.app, format)
 
     async def list_project_proxies(self, project_id: str) -> str:
         """List proxies for specific project (template-style)"""

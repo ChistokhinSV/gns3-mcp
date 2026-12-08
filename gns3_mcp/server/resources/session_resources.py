@@ -22,16 +22,19 @@ _gns3_host = os.getenv("GNS3_HOST", "localhost")
 SSH_PROXY_URL = os.getenv("SSH_PROXY_URL", f"http://{_gns3_host}:8022")
 
 
-def format_table(data: List[Dict[str, Any]], columns: List[str]) -> str:
-    """Format list of dicts as simple text table
+def format_table(data: List[Dict[str, Any]], columns: List[str], format: str = "table") -> str:
+    """Format list of dicts as simple text table, or as JSON for format="json"
 
     Args:
         data: List of dictionaries containing data
-        columns: List of column names to include in output
+        columns: List of column names to include in the table
+        format: 'table' (default) or 'json' (all fields of every item, GM-128)
 
     Returns:
-        Formatted table string with "simple" style (no borders)
+        Formatted table string with "simple" style (no borders), or a JSON array
     """
+    if format == "json":
+        return json.dumps(data, indent=2, default=str)
     if not data:
         return "No items found"
 
@@ -40,7 +43,9 @@ def format_table(data: List[Dict[str, Any]], columns: List[str]) -> str:
     return tabulate(rows, headers=columns, tablefmt="simple")
 
 
-async def list_console_sessions_impl(app: "IAppContext", project_id: str | None = None) -> str:
+async def list_console_sessions_impl(
+    app: "IAppContext", project_id: str | None = None, format: str = "table"
+) -> str:
     """
     List all active console sessions (optionally filtered by project)
 
@@ -81,6 +86,7 @@ async def list_console_sessions_impl(app: "IAppContext", project_id: str | None 
                 "reconnects",
                 "created_at",
             ],
+            format=format,
         )
     except Exception as e:
         return f"Error: Failed to list console sessions\nDetails: {str(e)}"
@@ -124,7 +130,9 @@ async def get_console_session_impl(app: "IAppContext", node_name: str) -> str:
         )
 
 
-async def list_ssh_sessions_impl(app: "IAppContext", project_id: str | None = None) -> str:
+async def list_ssh_sessions_impl(
+    app: "IAppContext", project_id: str | None = None, format: str = "table"
+) -> str:
     """
     List all active SSH sessions (optionally filtered by project) (Multi-Proxy Aggregation v0.26.0)
 
@@ -215,6 +223,7 @@ async def list_ssh_sessions_impl(app: "IAppContext", project_id: str | None = No
             return format_table(
                 sessions,
                 columns=["node_name", "connected", "proxy_hostname", "proxy_type", "last_command"],
+                format=format,
             )
 
         except Exception as e:
@@ -429,7 +438,7 @@ async def get_proxy_status_impl(app: "IAppContext") -> str:
             )
 
 
-async def get_proxy_registry_impl(app: "IAppContext") -> str:
+async def get_proxy_registry_impl(app: "IAppContext", format: str = "table") -> str:
     """
     Get proxy registry (host proxy + discovered lab proxies via Docker API)
 
@@ -468,7 +477,9 @@ async def get_proxy_registry_impl(app: "IAppContext") -> str:
             # Combine host + lab proxies
             all_proxies = [host_proxy] + lab_proxies
 
-            return format_table(all_proxies, columns=["proxy_id", "hostname", "type", "url"])
+            return format_table(
+                all_proxies, columns=["proxy_id", "hostname", "type", "url"], format=format
+            )
 
         except Exception as e:
             # Return just host proxy on error
@@ -478,10 +489,12 @@ async def get_proxy_registry_impl(app: "IAppContext") -> str:
                 "url": SSH_PROXY_URL,
                 "type": "host",
             }
-            return format_table([host_proxy], columns=["proxy_id", "hostname", "type", "url"])
+            return format_table(
+                [host_proxy], columns=["proxy_id", "hostname", "type", "url"], format=format
+            )
 
 
-async def list_proxy_sessions_impl(app: "IAppContext") -> str:
+async def list_proxy_sessions_impl(app: "IAppContext", format: str = "table") -> str:
     """
     List all SSH sessions across all proxies (Multi-Proxy Aggregation v0.26.0)
 
@@ -556,6 +569,7 @@ async def list_proxy_sessions_impl(app: "IAppContext") -> str:
             return format_table(
                 sessions,
                 columns=["node_name", "connected", "proxy_hostname", "proxy_type", "last_command"],
+                format=format,
             )
 
         except Exception as e:

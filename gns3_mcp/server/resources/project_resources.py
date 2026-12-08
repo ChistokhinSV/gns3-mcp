@@ -13,16 +13,19 @@ if TYPE_CHECKING:
     from interfaces import IAppContext
 
 
-def format_table(data: List[Dict[str, Any]], columns: List[str]) -> str:
-    """Format list of dicts as simple text table
+def format_table(data: List[Dict[str, Any]], columns: List[str], format: str = "table") -> str:
+    """Format list of dicts as simple text table, or as JSON for format="json"
 
     Args:
         data: List of dictionaries containing data
-        columns: List of column names to include in output
+        columns: List of column names to include in the table
+        format: 'table' (default) or 'json' (all fields of every item, GM-128)
 
     Returns:
-        Formatted table string with "simple" style (no borders)
+        Formatted table string with "simple" style (no borders), or a JSON array
     """
+    if format == "json":
+        return json.dumps(data, indent=2, default=str)
     if not data:
         return "No items found"
 
@@ -31,7 +34,9 @@ def format_table(data: List[Dict[str, Any]], columns: List[str]) -> str:
     return tabulate(rows, headers=columns, tablefmt="simple")
 
 
-async def list_projects_impl(app: "IAppContext", detailed: bool = False) -> str:
+async def list_projects_impl(
+    app: "IAppContext", detailed: bool = False, format: str = "table"
+) -> str:
     """
     List all GNS3 projects with their statuses and URIs
 
@@ -40,6 +45,7 @@ async def list_projects_impl(app: "IAppContext", detailed: bool = False) -> str:
     Args:
         detailed: If False (default), return table format with uri field.
                   If True, return full project data as JSON from GNS3 API.
+        format: 'table' (default) or 'json' (the summaries as a JSON array)
 
     Returns:
         Formatted text table of project summaries (default) or JSON (detailed=True)
@@ -60,7 +66,7 @@ async def list_projects_impl(app: "IAppContext", detailed: bool = False) -> str:
                 ).model_dump()
                 for p in projects
             ]
-            return format_table(summaries, columns=["status", "name", "uri"])
+            return format_table(summaries, columns=["status", "name", "uri"], format=format)
     except Exception as e:
         return f"Error: Failed to list projects\nDetails: {str(e)}"
 
@@ -92,7 +98,7 @@ async def get_project_impl(app: "IAppContext", project_id: str) -> str:
         )
 
 
-async def list_nodes_impl(app: "IAppContext", project_id: str) -> str:
+async def list_nodes_impl(app: "IAppContext", project_id: str, format: str = "table") -> str:
     """
     List all nodes in a project
 
@@ -100,9 +106,10 @@ async def list_nodes_impl(app: "IAppContext", project_id: str) -> str:
 
     Args:
         project_id: GNS3 project UUID
+        format: 'table' (default) or 'json'
 
     Returns:
-        JSON array of node summaries
+        Text table of node summaries, or a JSON array of them for format="json"
     """
     try:
         # Verify project exists
@@ -132,7 +139,9 @@ async def list_nodes_impl(app: "IAppContext", project_id: str) -> str:
         ]
 
         return format_table(
-            summaries, columns=["name", "node_type", "status", "console_type", "console", "uri"]
+            summaries,
+            columns=["name", "node_type", "status", "console_type", "console", "uri"],
+            format=format,
         )
     except Exception as e:
         return f"Error: Failed to list nodes in project {project_id}\nDetails: {str(e)}"
@@ -312,7 +321,7 @@ async def list_links_impl(app: "IAppContext", project_id: str) -> str:
         )
 
 
-async def list_templates_impl(app: "IAppContext") -> str:
+async def list_templates_impl(app: "IAppContext", format: str = "table") -> str:
     """
     List available GNS3 templates
 
@@ -341,7 +350,9 @@ async def list_templates_impl(app: "IAppContext") -> str:
         ]
 
         return format_table(
-            template_infos, columns=["name", "category", "node_type", "builtin", "uri"]
+            template_infos,
+            columns=["name", "category", "node_type", "builtin", "uri"],
+            format=format,
         )
     except Exception as e:
         return f"Error: Failed to list templates\nDetails: {str(e)}"

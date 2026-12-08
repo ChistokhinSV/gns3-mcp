@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.63.1 (MCP Server) / v0.5.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.63.2 (MCP Server) / v0.5.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.63.1 - plugin directory review fixes (GM-129): `(Unofficial)` display names, no server setup text in the skill, skill-plugin icon at `.claude-plugin/icon.png`
+**Latest Release:** v0.63.2 - `format="json"` honoured by node/project/template/session/proxy lists (GM-128)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.63.1)
+### Recent Changes (v0.26.0 - v0.63.2)
+
+**v0.63.2** - GM-128: `query_resource` never passed `format` on, so `node list`/`project list` (both route through `tools/resource_tools.py` -> `query_resource`) and table resources answered tables for `format="json"`. `ResourceManager.get_resource(uri, format)` passes `format` to handlers whose signature has it (`inspect.signature`; `?format=` in the URI wins via `setdefault`, dropped for handlers without it); `format_table(data, columns, format)` in project_resources + session_resources returns `json.dumps(data)` for json (all fields of the summaries; `[]` when empty). Handlers with format: list_projects, list_nodes, list_templates, list_console_sessions, list_ssh_sessions, get_proxy_registry, list_proxy_sessions. links:// and drawings:// are JSON only: `link`/`drawing` `format` described as not used. `tools/project_tools.list_projects_impl` is unused (main.py imports `resource_tools.list_projects`). Guards `tests/unit/test_resource_format.py` (incl. AST: every `format_table(` call passes `format=`)
 
 **v0.63.1** - GM-129: Anthropic directory review of `skill-plugin` (gns3-lab-guide) found (1) display name naming the GNS3 brand without the maker -> displayNames `GNS3 Lab Guide (Unofficial)` / `GNS3 Lab (Unofficial)` (+ READMEs, GLOBAL_SKILL_INSTALLATION.md); (2) text setting up a server the plugin does not declare (`uvx gns3-mcp configure claude`, install page) -> SKILL.md "If the gns3 tools are missing" names the GNS3 Lab (Unofficial) plugin (`gns3-lab`) instead (reconnect with `/mcp` kept); skill-plugin README/description without server setup or the gns3-lab install command; (3) icon must be at `.claude-plugin/icon.png` -> `sync_skill_plugin.SHARED` mapping copies `plugin/assets/icon.png` there (plugin/ keeps `assets/icon.png`: README raw URLs and Pages use it). Guard `test_packaging::test_skill_plugin_passes_the_directory_review` (`SERVER_SETUP_TEXT` patterns: uvx, pip install, npx, claude mcp add, gns3-mcp configure, plugin install gns3-lab). Version bumped because the directory needs a new version
 

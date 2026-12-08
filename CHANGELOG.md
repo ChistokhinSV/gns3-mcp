@@ -5,6 +5,17 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.2] - 2026-12-09 - JSON Output for Lists
+
+### Fixed
+- **`format="json"` returns JSON for lists shown as tables** (GM-128): `node(action="list")`,
+  `project(action="list")` and `query_resource` for `templates://`, console/SSH session lists
+  and proxy lists answered with the text table whatever `format` said, because
+  `query_resource` never passed `format` on. A `?format=json` in the URI works too. Default
+  output (table) is unchanged.
+- `link` and `drawing` `list` always returned JSON; their `format` parameter now says it is
+  not used instead of offering a table.
+
 ## [0.63.1] - 2026-12-09 - Plugin Directory Review Fixes
 
 ### Changed

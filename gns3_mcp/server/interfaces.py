@@ -500,11 +500,12 @@ class IResourceManager(ABC):
         pass
 
     @abstractmethod
-    async def get_resource(self, uri: str) -> str:
+    async def get_resource(self, uri: str, format: str = "table") -> str:
         """Get resource by URI
 
         Args:
             uri: Resource URI
+            format: 'table' (default) or 'json', for resources that build a table
 
         Returns:
             JSON string with resource data or error

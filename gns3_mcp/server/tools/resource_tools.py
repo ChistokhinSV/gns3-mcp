@@ -110,14 +110,9 @@ async def query_resource(
     configure_ssh_session(), set_node_properties(), etc. This tool is read-only.
     """
     try:
-        # Delegate to resource manager
-        result = await resource_manager.get_resource(uri)
-
-        # Resource implementations already return formatted output
-        # If format is JSON and result is table, this needs conversion
-        # However, most resources support both formats internally
-        # For now, return as-is and enhance later if needed
-        return result
+        # List resources that build a table honour format="json" (GM-128); the others
+        # answer JSON or text either way
+        return await resource_manager.get_resource(uri, format)
 
     except Exception as e:
         logger.error(f"Resource query failed for URI '{uri}': {e}")

@@ -1609,7 +1609,9 @@ async def link(
     connections: Annotated[
         List[Dict[str, Any]] | None, "List of connection operations (required for 'batch')"
     ] = None,
-    format: Annotated[str, "Output format: 'table' (default) or 'json' (for 'list')"] = "table",
+    format: Annotated[
+        str, "Not used: 'list' always returns JSON (link ids, both ends, port names)"
+    ] = "table",
 ) -> str:
     """Manage network connections (links)
 
@@ -1636,8 +1638,7 @@ async def link(
 
     Examples:
         # List links
-        >>> link(action="list", project_id="abc-123")
-        >>> link(action="list", project_id="abc-123", format="json")
+        >>> link(action="list", project_id="abc-123")    # JSON
 
         # Connect two nodes (batch)
         >>> link(action="batch", connections=[{
@@ -1926,7 +1927,7 @@ async def drawing(
     rotation: Annotated[int | None, "Rotation angle in degrees (for 'update')"] = None,
     svg: Annotated[str | None, "SVG content (for 'update')"] = None,
     locked: Annotated[bool | None, "Lock/unlock drawing (for 'update')"] = None,
-    format: Annotated[str, "Output format: 'table' (default) or 'json' (for 'list')"] = "table",
+    format: Annotated[str, "Not used: 'list' always returns JSON"] = "table",
     drawings: Annotated[
         list[dict] | None, "List of drawing definitions (required for 'batch')"
     ] = None,
@@ -1947,8 +1948,7 @@ async def drawing(
 
     Examples:
         # List drawings
-        >>> drawing(action="list", project_id="abc-123")
-        >>> drawing(action="list", project_id="abc-123", format="json")
+        >>> drawing(action="list", project_id="abc-123")    # JSON
 
         # Create rectangle
         >>> drawing(action="create", drawing_type="rectangle", x=100, y=100, width=200, height=100)
@@ -2291,7 +2291,9 @@ async def query_resource(
     ctx: Context,
     uri: Annotated[str, "Resource URI to query (see tool description for supported patterns)"],
     format: Annotated[
-        str, "Output format: 'table' (default, human-readable) or 'json' (structured)"
+        str,
+        "Output format: 'table' (default) or 'json'. Applies to the lists shown as tables "
+        "(projects, nodes, templates, sessions, proxies); other resources are JSON or text",
     ] = "table",
 ) -> str:
     """Universal resource query tool - access any GNS3 MCP resource.
