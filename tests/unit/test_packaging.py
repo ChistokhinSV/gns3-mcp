@@ -235,6 +235,15 @@ def test_icons_exist_and_are_square():
             assert img.format == "PNG" and img.width == img.height >= min_size, path
 
 
+@pytest.mark.parametrize("readme", ["README.md", "packages/gns3v3/README.md"])
+def test_pypi_readme_has_no_relative_urls(readme):
+    """PyPI shows the README with no base URL: a relative image or link breaks there (GM-125)"""
+    text = (ROOT / readme).read_text(encoding="utf-8")
+    relative = re.findall(r"\]\((?!https?:|#|mailto:)([^)]+)\)", text)
+    relative += re.findall(r'src="(?!https?:)([^"]+)"', text)
+    assert not relative, f"{readme}: use absolute GitHub URLs for {relative}"
+
+
 def test_plugin_runs_matching_server_version():
     plugin = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text())
     mcp = (ROOT / "plugin" / ".mcp.json").read_text()

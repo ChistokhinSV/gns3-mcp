@@ -164,6 +164,35 @@ def find_unapplied_properties(
     return unapplied
 
 
+_MISSING = object()
+
+
+def node_property(node: Mapping[str, Any], key: str, default: Any = None) -> Any:
+    """A node setting read where GNS3 keeps it: top-level or under "properties"
+
+    `key` is the raw setting name as update_node_properties takes it (IOU "adapters" is
+    read as "ethernet_adapters").
+    """
+    (key,) = node_type_properties({key: None}, node.get("node_type"))
+    if key in NODE_UPDATE_TOP_LEVEL_FIELDS:
+        return node.get(key, default)
+    return (node.get("properties") or {}).get(key, default)
+
+
+def changed_properties(node: Mapping[str, Any], properties: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings of `properties` whose value on `node` differs: what an idempotent update
+    must send (empty when the node already has them all)
+
+    A setting the node does not have counts as different; update_node_properties then
+    reports it as unapplied when GNS3 does not know it for this node type.
+    """
+    return {
+        key: wanted
+        for key, wanted in properties.items()
+        if node_property(node, key, _MISSING) != wanted
+    }
+
+
 def switch_ports_mapping(node: Mapping[str, Any], count: int) -> list[dict[str, Any]]:
     """ports_mapping for an Ethernet switch with `count` ports
 

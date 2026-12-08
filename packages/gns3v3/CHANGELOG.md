@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0
+
+Helpers for the Ansible collection chistokhinsv.gns3v3 (GM-126). Tested against GNS3 3.0.6.
+
+- `gns3v3.drawings`: SVG builders `rectangle_svg`, `ellipse_svg`, `line_svg` (end point as an
+  offset, may be negative), `text_svg` (size as GNS3 computes it for TypeWriter); attribute
+  values are XML-escaped. A drawing name lives in a `data-name` attribute of the root `<svg>`:
+  `drawing_name(svg)`, `set_drawing_name(svg, name)` (None removes it), `named_drawings`,
+  `find_drawing(client, project_id, name)` (`GNS3AmbiguousNameError` if several). GNS3 keeps
+  the SVG as sent; a GUI edit rewrites it and drops the name
+- `gns3v3.nodes.node_property(node, key)`: a setting read where GNS3 keeps it (top-level
+  NodeUpdate field or under `properties`; IOU `adapters` as `ethernet_adapters`)
+- `gns3v3.nodes.changed_properties(node, properties)`: the settings whose value differs, i.e.
+  what an idempotent update must send
+- Client: `get_computes()`, `find_drawing()`, `create_project(project_id=...)`,
+  `download_node_file()` (binary-safe, to a file); `write_node_file` takes bytes too (sent as
+  application/octet-stream)
+- Project and node file paths are URL-quoted like image paths (spaces, `#`, `?` in names)
+
 ## 0.3.0
 
 Endpoints for tools that check before they change (Ansible modules), and streamed file

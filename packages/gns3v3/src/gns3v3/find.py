@@ -42,7 +42,11 @@ async def find_project(client: AsyncGNS3Client, name: str) -> dict[str, Any] | N
 
 
 async def find_node(client: AsyncGNS3Client, project_id: str, name: str) -> dict[str, Any] | None:
-    """The node with this name in an opened project, or None (GNS3 lists no nodes of a closed one)"""
+    """The node with this name, or None
+
+    Ask for an opened project. GNS3 3.0.6 still lists the nodes of a project closed since it
+    was opened, but do not count on the nodes of a closed project.
+    """
     return find_named(await client.get_nodes(project_id), name, "node")
 
 

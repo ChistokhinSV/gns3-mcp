@@ -1,10 +1,10 @@
 # GNS3 MCP Server
 
-<img src="plugin/assets/icon.png" alt="GNS3 Lab icon: a gecko climbing a network graph" width="96" align="right">
+<img src="https://raw.githubusercontent.com/ChistokhinSV/gns3-mcp/master/plugin/assets/icon.png" alt="GNS3 Lab icon: a gecko climbing a network graph" width="96" align="right">
 
 Model Context Protocol (MCP) server for GNS3 network lab automation. Control GNS3 projects, nodes, and device consoles through Claude Desktop or any MCP-compatible client.
 
-[![PyPI](https://img.shields.io/pypi/v/gns3-mcp)](https://pypi.org/project/gns3-mcp/) · Requires GNS3 server v3.x (v3 API) · [Install page](https://chistokhinsv.github.io/gns3-mcp) · [CHANGELOG.md](CHANGELOG.md)
+[![PyPI](https://img.shields.io/pypi/v/gns3-mcp)](https://pypi.org/project/gns3-mcp/) · Requires GNS3 server v3.x (v3 API) · [Install page](https://chistokhinsv.github.io/gns3-mcp) · [CHANGELOG.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/CHANGELOG.md)
 
 ## Features
 
@@ -113,9 +113,9 @@ The plugin installs the `gns3` MCP server (started locally with `uv run --locked
   ```
 - Chat on claude.ai doesn't start local servers - on Claude Desktop use the `.mcpb` below.
 
-Empty plugin settings fall back to environment variables, then `./.env`, then `~/.gns3-mcp/.env` (or `GNS3_MCP_ENV_FILE`). Details: [plugin/README.md](plugin/README.md).
+Empty plugin settings fall back to environment variables, then `./.env`, then `~/.gns3-mcp/.env` (or `GNS3_MCP_ENV_FILE`). Details: [plugin/README.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/plugin/README.md).
 
-**Skill only:** [skill-plugin/](skill-plugin/README.md) (**GNS3 Lab Guide**) is the same skill without the server. It is the version for Anthropic's plugin directory, which takes no local MCP server from community publishers. With it, set the server up once with `uvx gns3-mcp configure claude`, then `claude plugin install gns3-lab-guide --marketplace ChistokhinSV/gns3-mcp`. Install one of the two plugins, not both (the skill would load twice).
+**Skill only:** [skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md) (**GNS3 Lab Guide**) is the same skill without the server. It is the version for Anthropic's plugin directory, which takes no local MCP server from community publishers. With it, set the server up once with `uvx gns3-mcp configure claude`, then `claude plugin install gns3-lab-guide --marketplace ChistokhinSV/gns3-mcp`. Install one of the two plugins, not both (the skill would load twice).
 
 ### Claude Desktop (.mcpb)
 
@@ -474,7 +474,7 @@ C:\Users\<username>\AppData\Roaming\Claude\logs\mcp-server-GNS3 Lab Controller.l
 
 Run MCP server as a Windows service with WinSW and uvx (for HTTP mode).
 
-**📖 See [PORTABLE_SETUP.md](PORTABLE_SETUP.md) for detailed instructions.**
+**📖 See [PORTABLE_SETUP.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/PORTABLE_SETUP.md) for detailed instructions.**
 
 **Quick Setup:**
 ```batch
@@ -690,7 +690,7 @@ docker-compose up -d
 | `GNS3_NODE_CREATE_TIMEOUT` | No | `180` | Seconds `node create` waits for GNS3 (first use of a template with big images is slow) |
 | `GNS3_NODE_CREATE_RECOVERY_WAIT` | No | `60` | Seconds to keep looking for the node after that timeout, then name and place it |
 
-See [.env.example](.env.example) for complete list.
+See [.env.example](https://github.com/ChistokhinSV/gns3-mcp/blob/master/.env.example) for complete list.
 
 ### Architecture
 
@@ -732,20 +732,20 @@ curl -v http://localhost:8000/health
 docker ps --filter name=gns3-mcp
 ```
 
-For more details, see [docs/DOCKER_HUB.md](docs/DOCKER_HUB.md).
+For more details, see [docs/DOCKER_HUB.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/docs/DOCKER_HUB.md).
 
 ---
 
 ## Documentation
 
-- **[CHANGELOG.md](CHANGELOG.md)** - Version history and release notes
-- **[plugin/](plugin/README.md)** - Claude plugin for Claude Code and Cowork: server + `gns3-lab-automation` skill
-- **[skill-plugin/](skill-plugin/README.md)** - skill-only plugin (GNS3 Lab Guide) for Anthropic's plugin directory
-- **[packages/gns3v3/](packages/gns3v3/README.md)** - `gns3v3`, the GNS3 v3 API client this server uses, also on PyPI for your own scripts
-- **[DEPLOYMENT.md](DEPLOYMENT.md)** - SSH proxy deployment instructions
-- **[PORTABLE_SETUP.md](PORTABLE_SETUP.md)** - Windows service setup
-- **[ERROR_CODES.md](ERROR_CODES.md)** - Error codes returned by tools
-- **[docs/architecture/](docs/architecture/)** - Architecture documentation and C4 diagrams
+- **[CHANGELOG.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/CHANGELOG.md)** - Version history and release notes
+- **[plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/plugin/README.md)** - Claude plugin for Claude Code and Cowork: server + `gns3-lab-automation` skill
+- **[skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md)** - skill-only plugin (GNS3 Lab Guide) for Anthropic's plugin directory
+- **[packages/gns3v3/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/packages/gns3v3/README.md)** - `gns3v3`, the GNS3 v3 API client this server uses, also on PyPI for your own scripts
+- **[DEPLOYMENT.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/DEPLOYMENT.md)** - SSH proxy deployment instructions
+- **[PORTABLE_SETUP.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/PORTABLE_SETUP.md)** - Windows service setup
+- **[ERROR_CODES.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/ERROR_CODES.md)** - Error codes returned by tools
+- **[docs/architecture/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/docs/architecture/)** - Architecture documentation and C4 diagrams
 
 ## License
 

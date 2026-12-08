@@ -5,6 +5,25 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.62.4] - 2026-12-08 - Icon on PyPI, gns3v3 0.4.0
+
+### Fixed
+- **The PyPI page shows the icon and working links** (GM-125). PyPI renders the README with no
+  base URL, so the relative `plugin/assets/icon.png` and every relative link pointed under
+  pypi.org and failed. They are absolute GitHub URLs now; `test_packaging` fails on a relative
+  image or link in `README.md` or `packages/gns3v3/README.md`.
+
+### Changed
+- `drawing` shape SVGs come from `gns3v3.drawings` (same output; attribute values are now
+  XML-escaped). `gns3-mcp` depends on `gns3v3>=0.4.0`.
+
+### Library
+- **gns3v3 0.4.0** (GM-126), for the Ansible collection chistokhinsv.gns3v3: `gns3v3.drawings`
+  (SVG builders, drawing names in a `data-name` attribute, `find_drawing`),
+  `nodes.node_property` / `nodes.changed_properties`, `get_computes`,
+  `create_project(project_id=)`, binary node files (`download_node_file`, bytes in
+  `write_node_file`), URL-quoted project and node file paths.
+
 ## [0.62.3] - 2026-12-08 - Disconnect Results Name the Cable
 
 ### Fixed

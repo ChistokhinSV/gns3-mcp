@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from . import drawings as _drawings
 from . import find as _find
 from . import links as _links
 from . import nodes as _nodes
@@ -352,6 +353,11 @@ class AsyncGNS3Client:
         result: dict[str, Any] = await self.call("GET", "/version", auth=False)
         return result
 
+    async def get_computes(self) -> list[dict[str, Any]]:
+        """GET /v3/computes - the computes (servers that run nodes) of this controller"""
+        result: list[dict[str, Any]] = await self.call("GET", "/computes")
+        return result
+
     async def server_version(self, refresh: bool = False) -> ServerVersion:
         """The server's version, read once and cached"""
         if self._server_version is None or refresh:
@@ -495,11 +501,16 @@ class AsyncGNS3Client:
         )
         return result
 
-    async def create_project(self, name: str, path: str | None = None) -> dict[str, Any]:
-        """POST /v3/projects - create a project (GNS3 opens it)"""
+    async def create_project(
+        self, name: str, path: str | None = None, project_id: str | None = None
+    ) -> dict[str, Any]:
+        """POST /v3/projects - create a project (GNS3 opens it); project_id: a UUID of your
+        choice, GNS3 picks one when not given"""
         payload: dict[str, Any] = {"name": name}
         if path:
             payload["path"] = path
+        if project_id:
+            payload["project_id"] = project_id
         result: dict[str, Any] = await self.call("POST", "/projects", json=payload)
         return result
 
@@ -584,14 +595,18 @@ class AsyncGNS3Client:
 
     async def get_project_file(self, project_id: str, file_path: str) -> str:
         """GET /v3/projects/{id}/files/{path} - a text file in the project folder"""
-        response = await self.request("GET", f"/projects/{project_id}/files/{file_path}")
+        response = await self.request(
+            "GET", f"/projects/{project_id}/files/{_quote_path(file_path)}"
+        )
         return response.text
 
     async def write_project_file(
         self, project_id: str, file_path: str, content: str | bytes
     ) -> None:
         """POST /v3/projects/{id}/files/{path} - write a file in the project folder"""
-        await self.request("POST", f"/projects/{project_id}/files/{file_path}", content=content)
+        await self.request(
+            "POST", f"/projects/{project_id}/files/{_quote_path(file_path)}", content=content
+        )
 
     # ---- nodes ----------------------------------------------------------------------------
 
@@ -672,19 +687,40 @@ class AsyncGNS3Client:
         file_path is relative to the node's root, e.g. 'etc/network/interfaces' (Docker).
         """
         response = await self.request(
-            "GET", f"/projects/{project_id}/nodes/{node_id}/files/{file_path}"
+            "GET", f"/projects/{project_id}/nodes/{node_id}/files/{_quote_path(file_path)}"
         )
         return response.text
 
+    async def download_node_file(
+        self,
+        project_id: str,
+        node_id: str,
+        file_path: str,
+        dest: str | os.PathLike[str],
+        progress: ProgressCallback | None = None,
+    ) -> int:
+        """GET /v3/projects/{id}/nodes/{node_id}/files/{path} - save a file of the node to
+        `dest` (binary-safe; get_node_file returns text). Returns the bytes written."""
+        return await self.download(
+            "GET",
+            f"/projects/{project_id}/nodes/{node_id}/files/{_quote_path(file_path)}",
+            dest,
+            progress=progress,
+        )
+
     async def write_node_file(
-        self, project_id: str, node_id: str, file_path: str, content: str
+        self, project_id: str, node_id: str, file_path: str, content: str | bytes
     ) -> None:
-        """POST /v3/projects/{id}/nodes/{node_id}/files/{path} - write a file inside the node"""
+        """POST /v3/projects/{id}/nodes/{node_id}/files/{path} - write a file inside the node
+
+        Text is sent as text/plain, bytes as application/octet-stream.
+        """
+        content_type = "text/plain" if isinstance(content, str) else "application/octet-stream"
         await self.request(
             "POST",
-            f"/projects/{project_id}/nodes/{node_id}/files/{file_path}",
+            f"/projects/{project_id}/nodes/{node_id}/files/{_quote_path(file_path)}",
             content=content,
-            headers={"Content-Type": "text/plain"},
+            headers={"Content-Type": content_type},
         )
 
     # ---- links ----------------------------------------------------------------------------
@@ -902,6 +938,11 @@ class AsyncGNS3Client:
         several). Snapshot ids change whenever GNS3 reloads the project (restore, close and
         open), so a name is the stable way to name a snapshot."""
         return await _find.find_snapshot(self, project_id, name)
+
+    async def find_drawing(self, project_id: str, name: str) -> dict[str, Any] | None:
+        """The project's drawing named `name` in its SVG, or None (GNS3AmbiguousNameError if
+        several); see gns3v3.drawings"""
+        return await _drawings.find_drawing(self, project_id, name)
 
     async def load_topology(self, project_id: str) -> _links.Topology:
         """Nodes, links and port usage of an opened project (see gns3v3.links.Topology)"""
