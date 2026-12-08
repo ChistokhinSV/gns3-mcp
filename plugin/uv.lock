@@ -399,31 +399,44 @@ server = [
 
 [[package]]
 name = "gns3-lab-plugin"
-version = "0.61.2"
+version = "0.62.0"
 source = { virtual = "." }
 dependencies = [
     { name = "gns3-mcp" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "gns3-mcp", specifier = "==0.61.2" }]
+requires-dist = [{ name = "gns3-mcp", specifier = "==0.62.0" }]
 
 [[package]]
 name = "gns3-mcp"
-version = "0.61.2"
+version = "0.62.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cairosvg" },
     { name = "fastmcp" },
+    { name = "gns3v3" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "tabulate" },
     { name = "telnetlib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/c7/e69c1b578b183b83a40fc1b8d56c7d604ca3be1c83b9cf34082c0bb9c100/gns3_mcp-0.61.2.tar.gz", hash = "sha256:4818365a5b8158648e1e05a1be0a213c6d9962c6d2e3638daca3c9cd767b1d98", size = 192506, upload-time = "2026-12-08T13:09:41.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/1d/369b32b3ec4eb1b837c7ab12baf40c5ad5739327b5d48359ca1550f93faf/gns3_mcp-0.62.0.tar.gz", hash = "sha256:8c63ba883874746986eca701edb112d811cc1cde0ae3f20640b00d293f16d8cb", size = 190860, upload-time = "2026-12-08T15:44:09.918Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/4f/10b5c2f7de2e55148a211c7e0bef9ef32b4eff31a50cc61a32f066ca734d/gns3_mcp-0.61.2-py3-none-any.whl", hash = "sha256:e55695a54608d14503616ceb83ca1eeccf10d349a4883b16dd4d3099abad4fe6", size = 198646, upload-time = "2026-12-08T13:09:39.883Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/5c/6ae876dcdd0d1bd1a2349e593c328bb772577a64f55177662548c0a9a473/gns3_mcp-0.62.0-py3-none-any.whl", hash = "sha256:6c936ec715ccfe925869609e5b597829df5b0260a23df063ed8b2c225a7efe1e", size = 196140, upload-time = "2026-12-08T15:44:08.758Z" },
+]
+
+[[package]]
+name = "gns3v3"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d6/17/b91e0cc07d5ff31bd008cd9e8ac6fb48b542cc1e36e2812bb0bcd208d0f0/gns3v3-0.1.0.tar.gz", hash = "sha256:37a050f6478ae9e730e3cc79466a2ea1f358016f5854cacdbfd544c1033c95d9", size = 18770, upload-time = "2026-12-08T15:44:07.156Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7e/c5/e9832cbec165374e732fc034d84eab462b9f76c3c6c9fda06607e1c31d7b/gns3v3-0.1.0-py3-none-any.whl", hash = "sha256:df3f46be88259be5a1674a26d67fbf8a254b303d9bb72ac4028c53ba111dceac", size = 14890, upload-time = "2026-12-08T15:44:06.347Z" },
 ]
 
 [[package]]
