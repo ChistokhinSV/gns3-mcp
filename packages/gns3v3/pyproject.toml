@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gns3v3"
-version = "0.2.2"
+version = "0.3.0"
 description = "Async and sync Python client for the GNS3 v3 REST API (JWT auth, GNS3 3.0 and 3.1)"
 readme = "README.md"
 requires-python = ">=3.10"

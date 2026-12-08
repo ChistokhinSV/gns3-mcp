@@ -12,7 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had `null` for every node and port; it now has `node_a`/`node_b`, `adapter_*`, `port_*` and
   `port_*_name`, like a `connect` entry. The ends are read from the link list the batch is
   checked against, before the link is deleted.
-- `gns3-mcp` depends on `gns3v3>=0.2.2` (`Topology.link_ports`).
+- `gns3-mcp` depends on `gns3v3>=0.3.0` (`Topology.link_ports`).
+
+### Library
+- **gns3v3 0.3.0** (GM-115): methods for project get/update/load/duplicate, export to a file and
+  import from one, snapshots (create, restore, delete, find by name), one node or link,
+  templates (create, update, delete, duplicate) and images (list, upload, create a Qemu disk,
+  delete, prune, install). Archives and images stream to and from disk with progress. The MCP
+  tools do not use them yet.
 
 ## [0.62.2] - 2026-12-08 - Link Batch Checks Operations in Order
 

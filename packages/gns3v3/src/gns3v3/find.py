@@ -49,3 +49,13 @@ async def find_node(client: AsyncGNS3Client, project_id: str, name: str) -> dict
 async def find_template(client: AsyncGNS3Client, name: str) -> dict[str, Any] | None:
     """The template with this name, or None"""
     return find_named(await client.get_templates(), name, "template")
+
+
+async def find_snapshot(
+    client: AsyncGNS3Client, project_id: str, name: str
+) -> dict[str, Any] | None:
+    """The project's snapshot with this name, or None
+
+    GNS3 allows several snapshots with one name (GNS3AmbiguousNameError then).
+    """
+    return find_named(await client.get_snapshots(project_id), name, "snapshot")

@@ -711,7 +711,7 @@ provides-extras = ["dev", "http"]
 
 [[package]]
 name = "gns3v3"
-version = "0.2.2"
+version = "0.3.0"
 source = { editable = "packages/gns3v3" }
 dependencies = [
     { name = "httpx" },

@@ -1,11 +1,36 @@
 # Changelog
 
-## 0.2.2
+## 0.3.0
 
+Endpoints for tools that check before they change (Ansible modules), and streamed file
+transfers (GM-115). Tested against GNS3 3.0.6.
+
+- Projects: `get_project`, `update_project` (PUT, only the keys given), `load_project` (a
+  `.gns3` file on the server), `duplicate_project`, `export_project` (portable archive to a
+  file; `include_snapshots`, `include_images`, `reset_mac_addresses`, `keep_compute_ids`,
+  `compression`, `compression_level`), `import_project` (from a file or bytes; new UUID unless
+  `project_id` is given; the project comes back closed), `download_project_file` (any file of the
+  project folder to disk)
+- Snapshots: `create_snapshot`, `delete_snapshot`, `restore_snapshot`, `find_snapshot` (by
+  exact name). GNS3 gives snapshots new ids each time it loads the project (restore, close and
+  open): look them up by name
+- Nodes and links: `get_node`, `get_link`
+- Templates: `create_template`, `update_template`, `delete_template` (`prune_images`),
+  `duplicate_template` (the copy keeps the name)
+- Images: `get_images` (`image_type`), `get_image`, `upload_image` (`install_appliances`),
+  `create_qemu_image`, `delete_image`, `prune_images`, `install_images`
+- `upload()` and `download()`: any endpoint that takes or returns a file. Files stream in 1 MiB
+  chunks, never read whole; `progress(bytes_done, bytes_total)` after each chunk (total `None`
+  when GNS3 sends no size); a download goes to `<dest>.part` and is renamed when complete, or
+  removed on error; after a 401 the upload is sent again with the new token. Default timeout
+  `gns3v3.transfer.TRANSFER_TIMEOUT` (read 1 h, write 5 min)
+- `request()` takes a callable as `content` (called once per attempt) for bodies that can be
+  sent only once
 - `Topology.link_ports(link)`: both ends of a link as `Port`s (node name, adapter and port
   numbers, port name), in GNS3's order. The port name comes from the node's port list, else
   GNS3's label on that end, else `adapter<a>/port<p>`; an end whose node is not in the node list
   is left out. Use it on a link `apply_disconnect` returns to say which cable it removes (GM-122).
+  (Planned as 0.2.2, never published.)
 
 ## 0.2.1
 

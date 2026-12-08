@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import urllib.parse
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -19,7 +21,9 @@ import httpx
 from . import find as _find
 from . import links as _links
 from . import nodes as _nodes
+from . import transfer as _transfer
 from .errors import GNS3UnsupportedError, api_error
+from .transfer import TRANSFER_TIMEOUT, ProgressCallback, UploadSource
 from .version import ServerVersion, required_version
 
 logger = logging.getLogger(__name__)
@@ -80,6 +84,16 @@ class ExplainTimeouts(httpx.AsyncBaseTransport):
 def _quote(value: str) -> str:
     """One URL path segment (ids are safe already; symbol ids contain ':' and '/')"""
     return urllib.parse.quote(value, safe="")
+
+
+def _quote_path(value: str) -> str:
+    """A relative path in the URL ("dir/disk.qcow2"): '/' kept, the rest quoted (GNS3 unquotes)"""
+    return urllib.parse.quote(value, safe="/")
+
+
+def _flag(value: bool) -> str:
+    """A query flag as FastAPI reads it"""
+    return "true" if value else "false"
 
 
 def _parse(response: httpx.Response) -> Any:
@@ -207,7 +221,7 @@ class AsyncGNS3Client:
         *,
         params: dict[str, Any] | None = None,
         json: Any = None,
-        content: str | bytes | None = None,
+        content: str | bytes | Callable[[], AsyncIterator[bytes]] | None = None,
         headers: dict[str, str] | None = None,
         timeout: float | httpx.Timeout | None = USE_CLIENT_DEFAULT,
         auth: bool = True,
@@ -218,6 +232,9 @@ class AsyncGNS3Client:
         GNS3AuthError, GNS3NotFoundError, ...) for error statuses.
 
         Args:
+            content: the body as text or bytes, or a function returning an async iterator of
+                bytes for a streamed body; the function is called again for the retry after
+                a 401, because a stream can be sent only once
             timeout: seconds or httpx.Timeout for this call; None = no timeout
             auth: False for the few public endpoints (GET /version)
         """
@@ -229,7 +246,7 @@ class AsyncGNS3Client:
                 url,
                 params=params,
                 json=json,
-                content=content,
+                content=content() if callable(content) else content,
                 headers=self._auth_headers(token, headers),
                 timeout=timeout,
             )
@@ -285,6 +302,49 @@ class AsyncGNS3Client:
             if retry:
                 await self._relogin(token)
 
+    async def upload(
+        self,
+        method: str,
+        path: str,
+        source: UploadSource,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+        progress: ProgressCallback | None = None,
+    ) -> Any:
+        """Send a file (path) or bytes as a streamed body; returns the JSON answer
+
+        The file is read in chunks while it is sent, never whole (gns3v3.transfer).
+        progress(bytes_done, bytes_total) is called after each chunk. After a 401 the body is
+        sent again with the new token.
+        """
+        return await self.call(
+            method,
+            path,
+            params=params,
+            content=lambda: _transfer.iter_source(source, progress),
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=timeout,
+        )
+
+    async def download(
+        self,
+        method: str,
+        path: str,
+        dest: str | os.PathLike[str],
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+        progress: ProgressCallback | None = None,
+    ) -> int:
+        """Save a streamed response body to the file `dest`; returns the bytes written
+
+        Written to `<dest>.part` and renamed when complete. progress(bytes_done, bytes_total or
+        None) is called after each chunk.
+        """
+        async with self.stream(method, path, params=params, timeout=timeout) as response:
+            return await _transfer.save_response(response, dest, progress)
+
     # ---- server version and features ------------------------------------------------------
 
     async def get_version(self) -> dict[str, Any]:
@@ -319,6 +379,122 @@ class AsyncGNS3Client:
         result: list[dict[str, Any]] = await self.call("GET", "/projects")
         return result
 
+    async def get_project(self, project_id: str) -> dict[str, Any]:
+        """GET /v3/projects/{id} - one project, opened or closed"""
+        result: dict[str, Any] = await self.call("GET", f"/projects/{project_id}")
+        return result
+
+    async def update_project(self, project_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/projects/{id} - change project settings; only the keys given change
+
+        changes (GNS3's ProjectUpdate): name, auto_open, auto_close, auto_start, scene_width,
+        scene_height, zoom, show_layers, snap_to_grid, show_grid, grid_size,
+        drawing_grid_size, show_interface_labels, supplier, variables, path.
+        """
+        result: dict[str, Any] = await self.call("PUT", f"/projects/{project_id}", json=changes)
+        return result
+
+    async def load_project(self, path: str) -> dict[str, Any]:
+        """POST /v3/projects/load - open a .gns3 file that is on the GNS3 server's disk
+
+        path: the file's path on the server, not on this machine. GNS3 refuses it (403) unless
+        the server runs with its `local` setting on. Returns the project, opened.
+        """
+        result: dict[str, Any] = await self.call("POST", "/projects/load", json={"path": path})
+        return result
+
+    async def duplicate_project(
+        self,
+        project_id: str,
+        name: str,
+        *,
+        reset_mac_addresses: bool = False,
+        options: dict[str, Any] | None = None,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/duplicate - copy a project under a new name
+
+        GNS3 copies the files (an export and import inside the server), so big projects take a
+        while. options: other ProjectDuplicate fields (path, auto_open, auto_close, ...).
+        Returns the new project.
+        """
+        payload: dict[str, Any] = {**(options or {}), "name": name}
+        if reset_mac_addresses:
+            payload["reset_mac_addresses"] = True
+        result: dict[str, Any] = await self.call(
+            "POST", f"/projects/{project_id}/duplicate", json=payload, timeout=timeout
+        )
+        return result
+
+    async def export_project(
+        self,
+        project_id: str,
+        dest: str | os.PathLike[str],
+        *,
+        include_snapshots: bool = False,
+        include_images: bool = False,
+        reset_mac_addresses: bool = False,
+        keep_compute_ids: bool = False,
+        compression: str | None = None,
+        compression_level: int | None = None,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+        progress: ProgressCallback | None = None,
+    ) -> int:
+        """GET /v3/projects/{id}/export - save the project as a portable archive in `dest`
+
+        The archive streams to the file (via `<dest>.part`); returns its size in bytes.
+        compression: "zip", "zstd", "bzip2", "lzma" or "none"; None = GNS3's default ("zstd"
+        on 3.0). compression_level: 0-9 for zip, 1-9 bzip2, 1-22 zstd, none for the others.
+        include_images puts the disk images in the archive (can be many GB). GNS3 sends no
+        size, so progress gets None as the total.
+        """
+        params: dict[str, Any] = {
+            "include_snapshots": _flag(include_snapshots),
+            "include_images": _flag(include_images),
+            "reset_mac_addresses": _flag(reset_mac_addresses),
+            "keep_compute_ids": _flag(keep_compute_ids),
+        }
+        if compression is not None:
+            params["compression"] = compression
+        if compression_level is not None:
+            params["compression_level"] = compression_level
+        return await self.download(
+            "GET",
+            f"/projects/{project_id}/export",
+            dest,
+            params=params,
+            timeout=timeout,
+            progress=progress,
+        )
+
+    async def import_project(
+        self,
+        source: UploadSource,
+        *,
+        name: str | None = None,
+        project_id: str | None = None,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+        progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/import - create a project from a portable archive
+
+        source: the archive's path (streamed, never read whole) or its bytes. name: the new
+        project's name (default: the one in the archive). project_id: id for the new project
+        (default: a new UUID; GNS3 refuses an id in use). GNS3 stores the whole archive before
+        it extracts it, so the answer comes after the upload plus the extraction. Returns the
+        new project, closed (open it to read its nodes and links).
+        """
+        new_id = project_id or str(uuid.uuid4())
+        result: dict[str, Any] = await self.upload(
+            "POST",
+            f"/projects/{new_id}/import",
+            source,
+            params={"name": name} if name else None,
+            timeout=timeout,
+            progress=progress,
+        )
+        return result
+
     async def create_project(self, name: str, path: str | None = None) -> dict[str, Any]:
         """POST /v3/projects - create a project (GNS3 opens it)"""
         payload: dict[str, Any] = {"name": name}
@@ -346,6 +522,66 @@ class AsyncGNS3Client:
         result: list[dict[str, Any]] = await self.call("GET", f"/projects/{project_id}/snapshots")
         return result
 
+    async def create_snapshot(
+        self,
+        project_id: str,
+        name: str,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/snapshots - save the project's current state
+
+        GNS3 writes an archive of the project (without images) into its snapshots folder, so
+        big projects take a while. Returns the snapshot (snapshot_id, name, created_at).
+        """
+        result: dict[str, Any] = await self.call(
+            "POST", f"/projects/{project_id}/snapshots", json={"name": name}, timeout=timeout
+        )
+        return result
+
+    async def delete_snapshot(self, project_id: str, snapshot_id: str) -> None:
+        """DELETE /v3/projects/{id}/snapshots/{snapshot_id}"""
+        await self.request("DELETE", f"/projects/{project_id}/snapshots/{snapshot_id}")
+
+    async def restore_snapshot(
+        self,
+        project_id: str,
+        snapshot_id: str,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/snapshots/{snapshot_id}/restore - go back to a snapshot
+
+        Replaces the project's nodes, links and files with the snapshot's; changes made since
+        are lost. GNS3 closes and re-opens the project. Returns the project, opened.
+        The reload gives every snapshot of the project a new snapshot_id: find snapshots again
+        by name (find_snapshot) afterwards.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST",
+            f"/projects/{project_id}/snapshots/{snapshot_id}/restore",
+            json={},
+            timeout=timeout,
+        )
+        return result
+
+    async def download_project_file(
+        self,
+        project_id: str,
+        file_path: str,
+        dest: str | os.PathLike[str],
+        progress: ProgressCallback | None = None,
+    ) -> int:
+        """GET /v3/projects/{id}/files/{path} - save any file of the project folder to `dest`
+
+        For binary or big files; get_project_file returns small text files as a string.
+        Returns the bytes written.
+        """
+        return await self.download(
+            "GET",
+            f"/projects/{project_id}/files/{_quote_path(file_path)}",
+            dest,
+            progress=progress,
+        )
+
     async def get_project_file(self, project_id: str, file_path: str) -> str:
         """GET /v3/projects/{id}/files/{path} - a text file in the project folder"""
         response = await self.request("GET", f"/projects/{project_id}/files/{file_path}")
@@ -362,6 +598,11 @@ class AsyncGNS3Client:
     async def get_nodes(self, project_id: str) -> list[dict[str, Any]]:
         """GET /v3/projects/{id}/nodes"""
         result: list[dict[str, Any]] = await self.call("GET", f"/projects/{project_id}/nodes")
+        return result
+
+    async def get_node(self, project_id: str, node_id: str) -> dict[str, Any]:
+        """GET /v3/projects/{id}/nodes/{node_id} - one node"""
+        result: dict[str, Any] = await self.call("GET", f"/projects/{project_id}/nodes/{node_id}")
         return result
 
     async def _node_action(self, project_id: str, node_id: str, action: str) -> dict[str, Any]:
@@ -453,6 +694,11 @@ class AsyncGNS3Client:
         result: list[dict[str, Any]] = await self.call("GET", f"/projects/{project_id}/links")
         return result
 
+    async def get_link(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """GET /v3/projects/{id}/links/{link_id} - one link"""
+        result: dict[str, Any] = await self.call("GET", f"/projects/{project_id}/links/{link_id}")
+        return result
+
     async def create_link(
         self, project_id: str, link_spec: dict[str, Any], timeout: float = 10.0
     ) -> dict[str, Any]:
@@ -480,6 +726,125 @@ class AsyncGNS3Client:
         """GET /v3/templates/{id}"""
         result: dict[str, Any] = await self.call("GET", f"/templates/{template_id}")
         return result
+
+    async def create_template(self, template: dict[str, Any]) -> dict[str, Any]:
+        """POST /v3/templates - add a template
+
+        template: name, template_type ("qemu", "vpcs", "docker", "ethernet_switch", ...),
+        compute_id (usually "local") and the type's settings (qemu: ram, adapters,
+        hda_disk_image, ...). Returns the template with GNS3's defaults filled in.
+        """
+        result: dict[str, Any] = await self.call("POST", "/templates", json=template)
+        return result
+
+    async def update_template(self, template_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/templates/{id} - change template settings; only the keys given change
+
+        Nodes made from the template earlier keep their own settings.
+        """
+        result: dict[str, Any] = await self.call("PUT", f"/templates/{template_id}", json=changes)
+        return result
+
+    async def delete_template(self, template_id: str, prune_images: bool = False) -> None:
+        """DELETE /v3/templates/{id}
+
+        prune_images: also delete the template's disk images when no other template uses
+        them. Nodes made from the template stay.
+        """
+        await self.request(
+            "DELETE",
+            f"/templates/{template_id}",
+            params={"prune_images": _flag(prune_images)},
+        )
+
+    async def duplicate_template(self, template_id: str) -> dict[str, Any]:
+        """POST /v3/templates/{id}/duplicate - a copy of the template; returns it
+
+        The copy keeps the original's name (GNS3 3.0.6); rename it with update_template.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST", f"/templates/{template_id}/duplicate", json={}
+        )
+        return result
+
+    # ---- images ---------------------------------------------------------------------------
+
+    async def get_images(self, image_type: str | None = None) -> list[dict[str, Any]]:
+        """GET /v3/images - disk images on the GNS3 server
+
+        image_type: "qemu", "ios" or "iou"; None = all. Each image: filename, path,
+        image_type, image_size (bytes), checksum, checksum_algorithm, created_at, updated_at.
+        """
+        params = {"image_type": image_type} if image_type else None
+        result: list[dict[str, Any]] = await self.call("GET", "/images", params=params)
+        return result
+
+    async def get_image(self, image_path: str) -> dict[str, Any]:
+        """GET /v3/images/{path} - one image's details (not its content; GNS3 3.0 has no
+        image download). image_path: the file name or path as get_images lists it."""
+        result: dict[str, Any] = await self.call("GET", f"/images/{_quote_path(image_path)}")
+        return result
+
+    async def upload_image(
+        self,
+        image_path: str,
+        source: UploadSource,
+        *,
+        install_appliances: bool = False,
+        timeout: float | httpx.Timeout | None = TRANSFER_TIMEOUT,
+        progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
+        """POST /v3/images/upload/{path} - add a disk image to the GNS3 server
+
+        image_path: the name to store it under, optionally in a folder ("vendor/disk.qcow2"),
+        relative to GNS3's images directory; GNS3 tells the type from the content and refuses
+        raw images unless its config allows them. source: a local file path (streamed, never
+        read whole) or bytes. install_appliances: also create templates for known appliances
+        whose checksum matches. GNS3 answers after writing and checksumming the image.
+        Returns the image's details.
+        """
+        result: dict[str, Any] = await self.upload(
+            "POST",
+            f"/images/upload/{_quote_path(image_path)}",
+            source,
+            params={"install_appliances": _flag(install_appliances)},
+            timeout=timeout,
+            progress=progress,
+        )
+        return result
+
+    async def create_qemu_image(
+        self,
+        image_path: str,
+        format: str,
+        size: int,
+        options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """POST /v3/images/qemu/{path} - a new empty Qemu disk image on the GNS3 server
+
+        format: "qcow2", "qcow", "vpc", "vdi" or "vdmk" (GNS3's spelling; raw is refused).
+        size: in megabytes. options: preallocation, cluster_size, refcount_bits,
+        lazy_refcounts, subformat, static, zeroed_grain, adapter_type. A bare file name goes
+        to GNS3's Qemu images folder. Returns the image's details.
+        """
+        payload: dict[str, Any] = {**(options or {}), "format": format, "size": size}
+        result: dict[str, Any] = await self.call(
+            "POST", f"/images/qemu/{_quote_path(image_path)}", json=payload
+        )
+        return result
+
+    async def delete_image(self, image_path: str) -> None:
+        """DELETE /v3/images/{path} - GNS3 refuses (error) while a template uses the image"""
+        await self.request("DELETE", f"/images/{_quote_path(image_path)}")
+
+    async def prune_images(self) -> None:
+        """DELETE /v3/images/prune - delete every image that no template uses"""
+        await self.request("DELETE", "/images/prune")
+
+    async def install_images(self) -> None:
+        """POST /v3/images/install - create templates for images whose checksum matches a
+        known appliance"""
+        await self.request("POST", "/images/install", json={})
 
     # ---- drawings -------------------------------------------------------------------------
 
@@ -531,6 +896,12 @@ class AsyncGNS3Client:
     async def find_template(self, name: str) -> dict[str, Any] | None:
         """The template with this exact name, or None"""
         return await _find.find_template(self, name)
+
+    async def find_snapshot(self, project_id: str, name: str) -> dict[str, Any] | None:
+        """The project's snapshot with this exact name, or None (GNS3AmbiguousNameError if
+        several). Snapshot ids change whenever GNS3 reloads the project (restore, close and
+        open), so a name is the stable way to name a snapshot."""
+        return await _find.find_snapshot(self, project_id, name)
 
     async def load_topology(self, project_id: str) -> _links.Topology:
         """Nodes, links and port usage of an opened project (see gns3v3.links.Topology)"""

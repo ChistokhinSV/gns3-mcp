@@ -1,7 +1,7 @@
 # gns3v3
 
-Python client for the [GNS3](https://www.gns3.com/) v3 REST API: projects, nodes, links,
-templates, drawings and files on a GNS3 3.0 or 3.1 server.
+Python client for the [GNS3](https://www.gns3.com/) v3 REST API: projects, snapshots, nodes,
+links, templates, images, drawings and files on a GNS3 3.0 or 3.1 server.
 
 - async (`AsyncGNS3Client`, httpx) and blocking (`GNS3Client`) clients with the same methods
 - JWT login on first use, and one new login when the server answers 401 (expired token)
@@ -9,6 +9,8 @@ templates, drawings and files on a GNS3 3.0 or 3.1 server.
 - a version gate for GNS3 3.1 features (`supports()`, `require()`)
 - GNS3 know-how as functions that return data: create a node with its settings applied and
   read back, wait for a node status, port names and link checks, lookups by name
+- project export and import, image upload and file download streamed to and from disk, with
+  progress
 - typed (`py.typed`); one dependency: httpx
 
 It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
@@ -75,13 +77,16 @@ AsyncGNS3Client(
 
 | Area | Methods |
 |---|---|
-| Projects | `get_projects`, `create_project`, `open_project`, `close_project`, `delete_project`, `get_snapshots`, `get_project_file`, `write_project_file` |
-| Nodes | `get_nodes`, `create_node_from_template`, `update_node`, `delete_node`, `start_node`, `stop_node`, `suspend_node`, `reload_node`, `get_node_file`, `write_node_file` |
-| Links | `get_links`, `create_link`, `delete_link` |
-| Templates | `get_templates`, `get_template` |
+| Projects | `get_projects`, `get_project`, `create_project`, `update_project`, `open_project`, `close_project`, `delete_project`, `load_project`, `duplicate_project`, `export_project`, `import_project`, `get_project_file`, `write_project_file`, `download_project_file` |
+| Snapshots | `get_snapshots`, `create_snapshot`, `restore_snapshot`, `delete_snapshot`, `find_snapshot` |
+| Nodes | `get_nodes`, `get_node`, `create_node_from_template`, `update_node`, `delete_node`, `start_node`, `stop_node`, `suspend_node`, `reload_node`, `get_node_file`, `write_node_file` |
+| Links | `get_links`, `get_link`, `create_link`, `delete_link` |
+| Templates | `get_templates`, `get_template`, `create_template`, `update_template`, `delete_template`, `duplicate_template` |
+| Images | `get_images`, `get_image`, `upload_image`, `create_qemu_image`, `delete_image`, `prune_images`, `install_images` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
 | Server | `get_version`, `server_version`, `supports`, `require`, `login` |
-| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_link`, `load_topology` (see below) |
+| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_link`, `load_topology` (see below) |
+| Files | `upload`, `download` (any endpoint that takes or returns a file; see below) |
 
 Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a method use
 `call()`, `request()` (the `httpx.Response`) or `stream()` (async only); all three log in and
@@ -97,6 +102,37 @@ async with gns3.stream("GET", "/notifications") as response:
 ```
 
 Paths are relative to `/v3`.
+
+### Files: export, import, images
+
+Archives and images can be many GB, so they stream to and from disk in 1 MiB chunks and are
+never held in memory. `progress(bytes_done, bytes_total)` is called after each chunk;
+`bytes_total` is `None` when GNS3 sends no size (exports). A download goes to `<dest>.part` and
+is renamed when complete, or removed on error. The default timeout,
+`gns3v3.transfer.TRANSFER_TIMEOUT`, waits up to an hour for a read; pass `timeout=` to change it.
+
+```python
+# Portable archive of a project, and back as a new project
+size = await gns3.export_project(project_id, "lab.gns3project", compression="zip",
+                                 include_snapshots=True)
+copy = await gns3.import_project("lab.gns3project", name="lab-copy")   # comes back closed
+await gns3.open_project(copy["project_id"])
+
+# A disk image from this machine; GNS3 tells its type from the content
+def show(done: int, total: int | None) -> None:
+    print(f"{done}/{total}")
+
+image = await gns3.upload_image("vendor/router.qcow2", "router.qcow2", progress=show)
+print(image["checksum"])
+
+# Snapshots get new ids whenever GNS3 loads the project: use names
+await gns3.create_snapshot(project_id, "before-change")
+snapshot = await gns3.find_snapshot(project_id, "before-change")
+await gns3.restore_snapshot(project_id, snapshot["snapshot_id"])
+```
+
+`upload(method, path, source)` and `download(method, path, dest)` do the same for endpoints
+without a method.
 
 ### Nodes, links and lookups
 
@@ -139,9 +175,10 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 | Module | What it has |
 |---|---|
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
-| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `find_link`), `Port`, `link_spec`, `find_link` |
-| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template` |
+| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link` |
+| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
+| `gns3v3.transfer` | `iter_source` (a file or bytes in chunks), `save_response` (a streamed answer to a file), `ProgressCallback`, `TRANSFER_TIMEOUT`, `CHUNK_SIZE` |
 
 ### Errors
 
