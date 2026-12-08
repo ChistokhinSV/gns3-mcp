@@ -19,7 +19,6 @@ RUN pip install --no-cache-dir uv
 # Install production dependencies first (cached layer)
 RUN uv pip install --system \
     fastmcp>=2.13.0.2 \
-    fastapi>=0.115.0 \
     httpx>=0.28.1 \
     telnetlib3>=2.0.8 \
     pydantic>=2.12.3 \

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gns3-mcp"
-version = "0.61.1"
+version = "0.61.2"
 description = "GNS3 lab automation MCP server with AI agent integration"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,6 @@ classifiers = [
 
 dependencies = [
     "fastmcp>=2.13.0.2",
-    "fastapi>=0.115.0",
     "httpx>=0.28.1",
     "telnetlib3>=2.0.8",
     "pydantic>=2.12.3",

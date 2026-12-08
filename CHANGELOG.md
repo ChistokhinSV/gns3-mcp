@@ -5,6 +5,16 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.2] - 2026-12-08 - Unused `fastapi` Dependency Removed
+
+### Removed
+- **`fastapi` is no longer a dependency of `gns3-mcp`** (GM-119). Nothing in the server imports
+  it, and FastMCP does not need it: 2.13.0.2 (the lowest version allowed) and 4.x do not list it,
+  and the HTTP/SSE app runs on starlette (from `mcp`) and uvicorn. The note "Required by FastMCP
+  for HTTP transport" in `requirements.txt` was out of date. Removed from `pyproject.toml`,
+  `requirements.txt` and the `Dockerfile`; installs also drop `annotated-doc`. Root `uv.lock`
+  re-locked. `test_runtime_dependencies_are_imported` now has no exceptions.
+
 ## [0.61.1] - 2026-12-08 - Unused `docker` Dependency Removed
 
 ### Removed

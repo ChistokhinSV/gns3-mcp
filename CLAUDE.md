@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.61.1 (MCP Server) / v0.3.0 (SSH Proxy)
+## Current Version: v0.61.2 (MCP Server) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.61.1 - unused `docker` dependency removed (GM-111)
+**Latest Release:** v0.61.2 - unused `fastapi` dependency removed (GM-119); v0.61.1 removed `docker` (GM-111)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.61.1)
+### Recent Changes (v0.26.0 - v0.61.2)
+
+**v0.61.2** - `fastapi` dropped from deps/requirements.txt/Dockerfile (GM-119): not imported by `gns3_mcp`; FastMCP 2.13.0.2 (floor) and 4.x (fastmcp-slim) don't require it, 3.x/4.x mention it only in a docstring; HTTP app = starlette (via `mcp`) + uvicorn. Installs also lose annotated-doc. `NOT_IMPORTED` in test_packaging is now empty
 
 **v0.61.1** - `docker` dropped from `[project] dependencies`, requirements.txt, Dockerfile (GM-111): only `ssh-proxy/server/docker_discovery.py` imports it and ssh-proxy has its own requirements.txt; MCP's `proxies://` asks the proxy over HTTP. Installs also lose requests/urllib3/charset-normalizer; root uv.lock re-locked. `test_packaging::test_runtime_dependencies_are_imported` (AST scan of `gns3_mcp/`, function-level imports count): every runtime dep must be imported or listed in `NOT_IMPORTED` with a reason (`fastapi` - not imported, FastMCP 3 serves HTTP via starlette from `mcp`)
 

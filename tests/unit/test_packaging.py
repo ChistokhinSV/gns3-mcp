@@ -149,7 +149,8 @@ def test_runtime_data_files_are_package_data():
 # Distribution name -> top-level module, where they differ
 IMPORT_NAMES = {"python-dotenv": "dotenv"}
 # Runtime dependencies gns3_mcp does not import itself, each with the reason it stays
-NOT_IMPORTED = {"fastapi": "not imported; kept from FastMCP 2.x HTTP transport"}
+# (GM-119: fastapi was the last one; FastMCP serves HTTP via starlette + uvicorn)
+NOT_IMPORTED: dict[str, str] = {}
 
 
 def test_runtime_dependencies_are_imported():
