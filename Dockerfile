@@ -25,7 +25,6 @@ RUN uv pip install --system \
     pydantic>=2.12.3 \
     python-dotenv>=1.2.1 \
     cairosvg>=2.8.2 \
-    docker>=7.1.0 \
     tabulate>=0.9.0 \
     uvicorn[standard]>=0.34.0
 

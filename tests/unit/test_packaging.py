@@ -146,6 +146,39 @@ def test_runtime_data_files_are_package_data():
     assert data_files <= declared, sorted(str(p) for p in data_files - declared)
 
 
+# Distribution name -> top-level module, where they differ
+IMPORT_NAMES = {"python-dotenv": "dotenv"}
+# Runtime dependencies gns3_mcp does not import itself, each with the reason it stays
+NOT_IMPORTED = {"fastapi": "not imported; kept from FastMCP 2.x HTTP transport"}
+
+
+def test_runtime_dependencies_are_imported():
+    """GM-111: every PyPI/uvx/MCPB/plugin install pulls these, so each must be used by gns3_mcp
+    (docker was listed for years while only ssh-proxy, with its own requirements.txt, used it).
+    Imports inside functions count too."""
+    import ast
+
+    with open(ROOT / "pyproject.toml", "rb") as f:
+        deps = tomllib.load(f)["project"]["dependencies"]
+
+    imported = set()
+    for path in (ROOT / "gns3_mcp").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                imported.add(node.module.split(".")[0])
+
+    unused = []
+    for dep in deps:
+        name = re.match(r"[A-Za-z0-9._-]+", dep).group(0).lower()
+        if name in NOT_IMPORTED:
+            continue
+        if IMPORT_NAMES.get(name, name.replace("-", "_")) not in imported:
+            unused.append(name)
+    assert not unused, f"runtime dependencies nothing in gns3_mcp imports: {unused}"
+
+
 def test_icons_exist_and_are_square():
     """plugin.json and the MCPB manifest point at PNGs rendered from plugin/assets/icon.svg"""
     from PIL import Image

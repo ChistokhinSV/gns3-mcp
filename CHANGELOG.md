@@ -5,6 +5,21 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.1] - 2026-12-08 - Unused `docker` Dependency Removed
+
+### Removed
+- **`docker` is no longer a dependency of `gns3-mcp`** (GM-111). Nothing in the server imports
+  it: the `proxies://` resources ask the SSH proxy over HTTP, and the SSH proxy (which does the
+  Docker discovery) installs `docker` from its own `ssh-proxy/requirements.txt`. PyPI/uvx
+  installs, the MCPB bundle, the Claude plugin and the Docker image no longer pull `docker`,
+  `requests`, `urllib3` and `charset-normalizer`. Removed from `pyproject.toml`,
+  `requirements.txt` and the `Dockerfile`; the root `uv.lock` is re-locked.
+
+### Added
+- `test_runtime_dependencies_are_imported` (test_packaging): every runtime dependency must be
+  imported somewhere in `gns3_mcp` (imports inside functions count), or be listed with its
+  reason. `fastapi` is listed: not imported, kept from the FastMCP 2.x HTTP transport.
+
 ## [0.61.0] - 2026-11-16 - Auto-Update, Console Reconnects, Selected Project Kept
 
 ### Added
