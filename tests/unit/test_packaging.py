@@ -309,3 +309,42 @@ def test_skill_plugin_is_what_the_directory_accepts():
     spec.loader.exec_module(sync)
     # Fix with: python scripts/sync_skill_plugin.py
     assert sync.differences() == []
+
+
+# Text that tells the user or Claude to set up a server: the directory refuses it in a plugin
+# that does not declare that server (review of gns3-lab-guide, GM-129)
+SERVER_SETUP_TEXT = (
+    r"\buvx\b",
+    r"\bpip install\b",
+    r"\bnpx\b",
+    r"claude mcp add",
+    r"gns3-mcp configure",
+    r"plugin install gns3-lab\b(?!-guide)",
+)
+
+
+def test_skill_plugin_passes_the_directory_review():
+    """GM-129: findings of the directory review of gns3-lab-guide. A display name naming a
+    brand says who makes the plugin; no text sets up the server the plugin does not declare
+    (name the gns3-lab plugin instead); the icon sits at .claude-plugin/icon.png."""
+    from PIL import Image
+
+    skill_dir = ROOT / "skill-plugin"
+    manifest = json.loads((skill_dir / ".claude-plugin" / "plugin.json").read_text())
+    full = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text())
+    for plugin in (manifest, full):
+        assert plugin["displayName"].endswith("(Unofficial)"), plugin["displayName"]
+        assert plugin["name"].lower() != "gns3"
+
+    assert manifest["icon"] == "./.claude-plugin/icon.png"
+    with Image.open(skill_dir / manifest["icon"]) as img:
+        assert img.format == "PNG" and img.width == img.height >= 512
+
+    found = []
+    for path in skill_dir.rglob("*"):
+        if path.is_file() and path.suffix in {".md", ".json"}:
+            text = path.read_text(encoding="utf-8")
+            found += [
+                f"{path.relative_to(ROOT)}: {p}" for p in SERVER_SETUP_TEXT if re.search(p, text)
+            ]
+    assert found == []

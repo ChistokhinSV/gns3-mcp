@@ -106,7 +106,7 @@ The plugin installs the `gns3` MCP server (started locally with `uv run --locked
   claude plugin install gns3-lab --marketplace ChistokhinSV/gns3-mcp
   ```
 - **Claude Code** asks for GNS3 host, port, username and password when the plugin is enabled (the password goes to the system credential store).
-- **Cowork** (desktop app): **Customize > Plugins > Add > Add marketplace** → `ChistokhinSV/gns3-mcp`, add **GNS3 Lab**. Cowork does not ask for settings, so put them in `~/.gns3-mcp/.env`:
+- **Cowork** (desktop app): **Customize > Plugins > Add > Add marketplace** → `ChistokhinSV/gns3-mcp`, add **GNS3 Lab (Unofficial)**. Cowork does not ask for settings, so put them in `~/.gns3-mcp/.env`:
   ```bash
   GNS3_HOST=192.168.1.20
   GNS3_PORT=80
@@ -117,7 +117,7 @@ The plugin installs the `gns3` MCP server (started locally with `uv run --locked
 
 Empty plugin settings fall back to environment variables, then `./.env`, then `~/.gns3-mcp/.env` (or `GNS3_MCP_ENV_FILE`). Details: [plugin/README.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/plugin/README.md).
 
-**Skill only:** [skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md) (**GNS3 Lab Guide**) is the same skill without the server. It is the version for Anthropic's plugin directory, which takes no local MCP server from community publishers. With it, set the server up once with `uvx gns3-mcp configure claude`, then `claude plugin install gns3-lab-guide --marketplace ChistokhinSV/gns3-mcp`. Install one of the two plugins, not both (the skill would load twice).
+**Skill only:** [skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md) (**GNS3 Lab Guide (Unofficial)**) is the same skill without the server. It is the version for Anthropic's plugin directory, which takes no local MCP server from community publishers. With it, set the server up once with `uvx gns3-mcp configure claude`, then `claude plugin install gns3-lab-guide --marketplace ChistokhinSV/gns3-mcp`. Install one of the two plugins, not both (the skill would load twice).
 
 ### Claude Desktop (.mcpb)
 
@@ -758,7 +758,7 @@ For more details, see [docs/DOCKER_HUB.md](https://github.com/ChistokhinSV/gns3-
 
 - **[CHANGELOG.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/CHANGELOG.md)** - Version history and release notes
 - **[plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/plugin/README.md)** - Claude plugin for Claude Code and Cowork: server + `gns3-lab-automation` skill
-- **[skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md)** - skill-only plugin (GNS3 Lab Guide) for Anthropic's plugin directory
+- **[skill-plugin/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/skill-plugin/README.md)** - skill-only plugin (GNS3 Lab Guide (Unofficial)) for Anthropic's plugin directory
 - **[packages/gns3v3/](https://github.com/ChistokhinSV/gns3-mcp/blob/master/packages/gns3v3/README.md)** - `gns3v3`, the GNS3 v3 API client this server uses, also on PyPI for your own scripts
 - **[DEPLOYMENT.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/DEPLOYMENT.md)** - SSH proxy deployment instructions
 - **[PORTABLE_SETUP.md](https://github.com/ChistokhinSV/gns3-mcp/blob/master/PORTABLE_SETUP.md)** - Windows service setup
@@ -769,7 +769,7 @@ For more details, see [docs/DOCKER_HUB.md](https://github.com/ChistokhinSV/gns3-
 
 MIT License
 
-GNS3 MCP Server and the GNS3 Lab plugin are a community project, not made or endorsed by the GNS3 project or GNS3 Technologies. GNS3 is a trademark of its owners.
+GNS3 MCP Server and the GNS3 Lab plugins are an unofficial community project, not made or endorsed by the GNS3 project or GNS3 Technologies. GNS3 is a trademark of its owners.
 
 ## Author
 

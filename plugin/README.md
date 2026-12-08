@@ -1,4 +1,4 @@
-# GNS3 Lab plugin
+# GNS3 Lab (Unofficial) plugin
 
 Lets Claude build, wire, configure and troubleshoot GNS3 network labs. The plugin
 bundles two things:
@@ -9,7 +9,7 @@ bundles two things:
 - **The `gns3-lab-automation` skill**, which tells Claude how to use those tools: which
   calls to make for each step, the console first-access rule, timing, and troubleshooting.
 
-GNS3 Lab is a community plugin. It is not made or endorsed by the GNS3 project or GNS3
+GNS3 Lab (Unofficial) is a community plugin. It is not made or endorsed by the GNS3 project or GNS3
 Technologies; GNS3 is a trademark of its owners.
 
 ## Where it works
@@ -45,7 +45,7 @@ claude plugin install gns3-lab --marketplace ChistokhinSV/gns3-mcp
 ```
 
 claude.ai / Cowork: **Customize > Plugins > Add > Add marketplace**, enter
-`ChistokhinSV/gns3-mcp`, then add **GNS3 Lab**.
+`ChistokhinSV/gns3-mcp`, then add **GNS3 Lab (Unofficial)**.
 
 ## Settings
 

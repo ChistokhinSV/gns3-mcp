@@ -5,6 +5,21 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.1] - 2026-12-09 - Plugin Directory Review Fixes
+
+### Changed
+- **Plugin display names say who makes them** (GM-129): `GNS3 Lab Guide (Unofficial)` and
+  `GNS3 Lab (Unofficial)`, also in the READMEs. Anthropic's plugin directory refused a display
+  name that names the GNS3 brand without showing the maker.
+- **The skill no longer tells anyone to set up a server** (GM-129): when the `gns3` tools are
+  missing it names the GNS3 Lab (Unofficial) plugin (`gns3-lab`) as their source, instead of
+  `uvx gns3-mcp configure claude`. The directory refuses text in the skill-only plugin that
+  sets up a server the plugin does not declare. The skill-only plugin's README and description
+  changed the same way.
+- **Skill-only plugin icon at `.claude-plugin/icon.png`** (GM-129), where the directory looks
+  for it; `scripts/sync_skill_plugin.py` copies `plugin/assets/icon.png` there.
+- New check `test_skill_plugin_passes_the_directory_review`.
+
 ## [0.63.0] - 2026-12-09 - Snapshots, Project Archives, Templates and Images
 
 ### Added

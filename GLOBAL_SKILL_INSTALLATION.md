@@ -15,7 +15,7 @@ The plugin installs the skill **and** the MCP server together and keeps both up 
 ```
 
 claude.ai / Cowork: **Customize > Plugins > Add > Add marketplace**, enter `ChistokhinSV/gns3-mcp`,
-then add **GNS3 Lab**. Settings and requirements: [plugin/README.md](plugin/README.md).
+then add **GNS3 Lab (Unofficial)**. Settings and requirements: [plugin/README.md](plugin/README.md).
 
 ## Alternative: copy the skill only
 
