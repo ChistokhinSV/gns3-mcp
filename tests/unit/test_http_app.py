@@ -61,3 +61,20 @@ def test_sse_app_is_protected_too(monkeypatch):
     sse = TestClient(build_http_app("sse"), raise_server_exceptions=False)
     assert sse.get("/sse").status_code == 401
     assert sse.get("/health").status_code == 200
+
+
+def test_http_confines_local_files_to_the_transfer_dir(monkeypatch, tmp_path):
+    """A remote client must not read or write any file the service can (GM-124)"""
+    from main import build_http_app
+    from tools import local_files
+
+    monkeypatch.setenv("MCP_API_KEY", "k")
+    monkeypatch.setenv(local_files.TRANSFER_DIR_ENV, str(tmp_path))
+    local_files.confine_to_transfer_dir(False)
+    try:
+        build_http_app("http")
+        with pytest.raises(local_files.LocalPathError):
+            local_files.resolve_local_path(str(tmp_path.parent / "secret.txt"))
+        assert local_files.resolve_local_path("ok.qcow2") == tmp_path.resolve() / "ok.qcow2"
+    finally:
+        local_files.confine_to_transfer_dir(False)

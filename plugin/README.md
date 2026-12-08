@@ -4,8 +4,8 @@ Lets Claude build, wire, configure and troubleshoot GNS3 network labs. The plugi
 bundles two things:
 
 - **The `gns3` MCP server** ([gns3-mcp](https://pypi.org/project/gns3-mcp/)), started on
-  your computer with `uv`. It gives Claude 15 tools for projects, nodes, links, consoles,
-  SSH, drawings, notifications and topology export.
+  your computer with `uv`. It gives Claude 16 tools for projects, snapshots, templates,
+  disk images, nodes, links, consoles, SSH, drawings, notifications and topology export.
 - **The `gns3-lab-automation` skill**, which tells Claude how to use those tools: which
   calls to make for each step, the console first-access rule, timing, and troubleshooting.
 

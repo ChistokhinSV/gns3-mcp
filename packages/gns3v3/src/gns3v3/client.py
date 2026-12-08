@@ -20,6 +20,7 @@ import httpx
 
 from . import drawings as _drawings
 from . import find as _find
+from . import images as _images
 from . import links as _links
 from . import nodes as _nodes
 from . import transfer as _transfer
@@ -793,14 +794,17 @@ class AsyncGNS3Client:
             params={"prune_images": _flag(prune_images)},
         )
 
-    async def duplicate_template(self, template_id: str) -> dict[str, Any]:
+    async def duplicate_template(self, template_id: str, name: str | None = None) -> dict[str, Any]:
         """POST /v3/templates/{id}/duplicate - a copy of the template; returns it
 
-        The copy keeps the original's name (GNS3 3.0.6); rename it with update_template.
+        The copy keeps the original's name (GNS3 3.0.6), so two templates share it until one
+        is renamed; name: rename the copy right away (one more PUT).
         """
         result: dict[str, Any] = await self.call(
             "POST", f"/templates/{template_id}/duplicate", json={}
         )
+        if name is not None and result.get("name") != name:
+            result = await self.update_template(result["template_id"], {"name": name})
         return result
 
     # ---- images ---------------------------------------------------------------------------
@@ -938,6 +942,21 @@ class AsyncGNS3Client:
         several). Snapshot ids change whenever GNS3 reloads the project (restore, close and
         open), so a name is the stable way to name a snapshot."""
         return await _find.find_snapshot(self, project_id, name)
+
+    async def find_image(self, name: str) -> dict[str, Any] | None:
+        """The image with this file name, relative path or server path, or None
+        (GNS3AmbiguousNameError if several folders hold the file name); see gns3v3.images"""
+        return await _images.find_image(self, name)
+
+    async def find_templates_using_image(self, image: dict[str, Any]) -> list[dict[str, Any]]:
+        """The templates whose image settings name this image (as get_images/find_image
+        return it)"""
+        return await _images.find_templates_using_image(self, image)
+
+    async def find_unused_images(self, image_type: str | None = None) -> list[dict[str, Any]]:
+        """The images no template names: what prune_images deletes (nodes may still use
+        some of them)"""
+        return await _images.find_unused_images(self, image_type)
 
     async def find_drawing(self, project_id: str, name: str) -> dict[str, Any] | None:
         """The project's drawing named `name` in its SVG, or None (GNS3AmbiguousNameError if

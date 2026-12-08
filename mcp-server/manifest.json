@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "gns3-mcp",
   "display_name": "GNS3 Lab Controller",
-  "version": "0.62.4",
+  "version": "0.63.0",
   "description": "GNS3 lab automation with AI agent",
   "long_description": "GNS3 v3 lab automation MCP server with 15 CRUD-style tools. Create/modify nodes (RAM, CPUs, QEMU disks, CD-ROM, options), wire links, configure devices via console/SSH, topology management, real-time notifications. Dependencies are installed by Claude Desktop with uv on first start.",
   "homepage": "https://github.com/ChistokhinSV/gns3-mcp",
@@ -72,7 +72,11 @@
     },
     {
       "name": "project",
-      "description": "CRUD: Manage GNS3 projects (list, open, create, close). Actions: list, open, create, close"
+      "description": "Manage GNS3 projects and snapshots. Actions: list, open, create, close, delete, get, update, duplicate, export, import, load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore"
+    },
+    {
+      "name": "template",
+      "description": "Manage templates and disk images. Actions: list, get, create, update, delete, duplicate, image_list, image_upload, image_create, image_delete, image_prune"
     },
     {
       "name": "node",

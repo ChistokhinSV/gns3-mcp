@@ -20,7 +20,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-EXPECTED_TOOLS = 15
+EXPECTED_TOOLS = 16
 
 
 async def check(bundle_dir: Path, entry_point: str) -> int:

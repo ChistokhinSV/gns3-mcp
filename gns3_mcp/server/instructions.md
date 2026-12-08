@@ -1,6 +1,6 @@
 # GNS3 MCP Server
 
-Automation for GNS3 v3 network labs: projects, nodes, links, device consoles (telnet), SSH through a proxy, drawings, notifications and topology export.
+Automation for GNS3 v3 network labs: projects and snapshots, templates and disk images, nodes, links, device consoles (telnet), SSH through a proxy, drawings, notifications and topology export.
 
 ## Rules
 
@@ -11,13 +11,15 @@ Automation for GNS3 v3 network labs: projects, nodes, links, device consoles (te
 - **Console first access.** The first `console` batch for a node never accessed may contain only `read` operations; other operations are skipped. Read once, then send.
 - **Dropped consoles reopen by themselves.** If a node's console connection closed (node restart, network reset), the next `console` operation reopens it and keeps the read-first state; that result has a `warnings` entry. `CONSOLE_DISCONNECTED` means reopening failed.
 - **Trust what results say.** `unapplied_properties` (create) or `Warning: not applied by GNS3` (set) means GNS3 ignored those keys for that node type. Error `details` carry GNS3's reason (missing image, connected switch, node must be stopped).
+- **Dry run first.** Actions that delete or overwrite (`project` delete / `snapshot_delete` / `snapshot_restore`, `template` delete / `image_delete` / `image_prune`, `node` delete by pattern) only describe what they would do unless `confirm=True`. Show the user that result before you confirm.
 - **Record what you build** with `project_docs(action="update", content=...)`.
 
 ## Tools
 
 | Tool | Actions / operations |
 |---|---|
-| `project` | `list`, `open`, `create` (auto-opens), `close`, `delete` (dry run unless `confirm=True`) |
+| `project` | `list`, `open`, `create` (auto-opens), `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` |
+| `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images: `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` |
 | `node` | `list`, `create` (from template), `delete`, `set` (properties; `state_action` start/stop/suspend/reload/restart) |
 | `link` | `list`, `batch` of `connect` / `disconnect` (all validated before any change) |
 | `console` | batch of `send`, `send_and_wait`, `read`, `keystroke` |
@@ -31,6 +33,38 @@ Automation for GNS3 v3 network labs: projects, nodes, links, device consoles (te
 | `gns3_connection` | `check`, `retry`, `reconnect` |
 | `tftp`, `http_client` | TFTP files and HTTP requests through the SSH proxy |
 | `search_tools` | find tools by category or capability |
+
+## Projects and snapshots
+
+```python
+project(action="snapshot_create", snapshot="before-ospf")                 # current project
+project(action="snapshot_restore", snapshot="before-ospf")                # dry run
+project(action="snapshot_restore", snapshot="before-ospf", confirm=True)
+project(action="update", properties={"auto_close": False})                # or new_name="..."
+project(action="duplicate", name="Lab", new_name="Lab v2")                # copy is not opened
+project(action="export", options={"include_snapshots": True})             # -> file on gns3-mcp host
+project(action="import", file="Lab.gns3project", new_name="Lab restored") # opens it
+```
+
+- `get`, `update`, `duplicate`, `export` and `snapshot_*` act on `name`, else the current project.
+- Snapshots go by name: GNS3 gives them new ids whenever it reloads the project. A restore replaces nodes, links and disks and re-opens the project with its nodes stopped.
+- `export` / `import` files are on the machine running gns3-mcp, not on the GNS3 server: a relative `file` is in the transfer directory (`GNS3_MCP_TRANSFER_DIR`, default `~/.gns3-mcp/transfers`); over HTTP only paths inside it are allowed. `export` refuses to overwrite unless `options={"overwrite": True}`; `include_images` can make the archive many GB.
+- `load` opens a `.gns3` file by its path on the GNS3 server.
+
+## Templates and images
+
+```python
+template(action="list")
+template(action="create", name="Alpine", properties={"template_type": "qemu",
+         "hda_disk_image": "alpine.qcow2", "ram": 256, "adapters": 2})
+template(action="duplicate", name="Alpine", new_name="Alpine big")
+template(action="image_upload", file="alpine.qcow2")              # from the gns3-mcp host
+template(action="image_create", image="empty60G.qcow2", size_mb=61440)
+```
+
+- Template names stay unique: create, rename and duplicate refuse a taken name. Nodes made from a template keep their own settings when it changes or is deleted.
+- Upload an image before a template or node uses it. GNS3 refuses to replace an image (delete it first) or delete one a template uses.
+- `image_prune` deletes every image no template names, even ones that nodes still boot from. Never confirm it without the user; its dry run lists the images.
 
 ## Nodes
 
@@ -124,7 +158,7 @@ The server starts without waiting for GNS3 and authenticates in the background (
 | Console type is vnc/spice | only telnet consoles are supported; change with `node(action="set", console_type="telnet")` (node stopped) |
 | SSH `SSH_DISCONNECTED` | `configure` again with `force: True` |
 | `unapplied_properties` | key unknown for that node type - check `nodes://<pid>/<nid>` |
-| `The image '<x>' is missing` | upload the image to the GNS3 server first |
+| `The image '<x>' is missing` | `template(action="image_list")`; upload it with `template(action="image_upload", file=...)` |
 | Link "port in use" | `link(action="list")`, disconnect the old link in the same batch |
 | Tools fail after GNS3 restart | `gns3_connection(action="reconnect")` |
 

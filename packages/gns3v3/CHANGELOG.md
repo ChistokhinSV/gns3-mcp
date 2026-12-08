@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+Helpers for the gns3-mcp template and image actions (GM-124). Tested against GNS3 3.0.6.
+
+- `gns3v3.images`: GNS3 does not show which template uses which image, so this module reads
+  it from the templates' image settings (`TEMPLATE_IMAGE_FIELDS`: Qemu disks, CD-ROM, BIOS,
+  kernel, initrd; Dynamips `image`; IOU `path`; Docker image names are not files and are left
+  out). `template_image_refs`, `image_matches` (file name, path relative to the images
+  folder, or server path), `templates_using_image`, `unused_images` (what `prune_images`
+  deletes; nodes keep their own image settings and may still use them), `find_image`
+  (`GNS3AmbiguousNameError` when two folders hold the file name), `find_templates_using_image`,
+  `find_unused_images`; client methods of the same names
+- `duplicate_template(template_id, name=...)` renames the copy (GNS3 gives it the original's
+  name)
+
 ## 0.4.0
 
 Helpers for the Ansible collection chistokhinsv.gns3v3 (GM-126). Tested against GNS3 3.0.6.

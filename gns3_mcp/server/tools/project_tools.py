@@ -1,17 +1,25 @@
 """Project management tools for GNS3 MCP Server
 
-Provides tools for listing, opening, creating, closing and deleting GNS3 projects.
+List, open, create, close, delete; get, update, duplicate, export, import, load (GM-124).
 """
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from error_utils import create_error_response, project_not_found_error
+from gns3v3 import GNS3AmbiguousNameError
 from gns3v3.projects import delete_failure_hint
 from models import ErrorCode, ProjectInfo
+from tools.local_files import (
+    LocalPathError,
+    ProgressReporter,
+    resolve_local_path,
+    safe_file_name,
+)
 from tools.node_tools import _http_error_detail
 
 if TYPE_CHECKING:
+    from gns3v3 import AsyncGNS3Client
     from interfaces import IGns3Client
 
 
@@ -307,4 +315,357 @@ def _delete_error(
         details=details,
         suggested_action=suggested,
         context=context,
+    )
+
+
+# ---- get, update, duplicate, export, import, load (GM-124) -------------------------------
+
+# Options export_project takes; "overwrite" is ours (replace an existing local file)
+EXPORT_OPTIONS = {
+    "include_snapshots",
+    "include_images",
+    "reset_mac_addresses",
+    "keep_compute_ids",
+    "compression",
+    "compression_level",
+    "overwrite",
+}
+
+# Project fields worth showing after a change; `get` returns everything GNS3 sends
+_SUMMARY_FIELDS = (
+    "project_id",
+    "name",
+    "status",
+    "path",
+    "filename",
+    "auto_open",
+    "auto_close",
+    "auto_start",
+)
+
+
+def _summary(project: dict[str, Any]) -> dict[str, Any]:
+    return {key: project.get(key) for key in _SUMMARY_FIELDS}
+
+
+def _error(
+    error: str,
+    e: Exception | None = None,
+    code: str = ErrorCode.OPERATION_FAILED.value,
+    suggested: str | None = None,
+    details: str | None = None,
+    **context: Any,
+) -> str:
+    """An error response; details: GNS3's reason from `e`, else the text given"""
+    return create_error_response(
+        error=error,
+        error_code=code,
+        details=_http_error_detail(e) if e is not None else details,
+        suggested_action=suggested,
+        context=context or None,
+    )
+
+
+async def resolve_project(
+    gns3: "AsyncGNS3Client", name: str | None, current_project_id: str | None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The project named `name`, else the current project: (project, None) or (None, error)"""
+    try:
+        if name:
+            project = await gns3.find_project(name)
+            if project is None:
+                return None, project_not_found_error(name)
+            return project, None
+        if not current_project_id:
+            return None, project_not_found_error()
+        return await gns3.get_project(current_project_id), None
+    except GNS3AmbiguousNameError as e:
+        return None, _error(
+            str(e),
+            code=ErrorCode.INVALID_PARAMETER.value,
+            suggested="Rename the extra projects in the GNS3 GUI first",
+            project_ids=[p.get("project_id") for p in e.matches],
+        )
+    except Exception as e:
+        return None, _error(
+            "Failed to read the project", e, ErrorCode.GNS3_API_ERROR.value, project_name=name
+        )
+
+
+async def get_project_details_impl(
+    gns3: "AsyncGNS3Client", name: str | None, current_project_id: str | None
+) -> str:
+    """Every setting GNS3 keeps for the project (name or current)"""
+    project, error = await resolve_project(gns3, name, current_project_id)
+    if error:
+        return error
+    return json.dumps(project, indent=2)
+
+
+async def update_project_impl(
+    gns3: "AsyncGNS3Client",
+    name: str | None,
+    current_project_id: str | None,
+    properties: dict[str, Any] | None,
+    new_name: str | None = None,
+) -> str:
+    """Change project settings (GNS3's ProjectUpdate keys); reports what GNS3 did not apply"""
+    changes = dict(properties or {})
+    if new_name:
+        changes["name"] = new_name
+    if not changes:
+        return _error(
+            "Nothing to change",
+            code=ErrorCode.MISSING_PARAMETER.value,
+            suggested='Pass properties={"auto_close": false, ...} or new_name',
+        )
+    project, error = await resolve_project(gns3, name, current_project_id)
+    if error or project is None:
+        return error or project_not_found_error(name)
+    if "name" in changes and changes["name"] != project["name"]:
+        try:
+            clash = await gns3.find_project(changes["name"])
+        except GNS3AmbiguousNameError:
+            clash = {"project_id": "several"}
+        if clash:
+            return _error(
+                f"Project '{changes['name']}' already exists",
+                code=ErrorCode.INVALID_PARAMETER.value,
+                suggested="Choose another name",
+            )
+    try:
+        updated = await gns3.update_project(project["project_id"], changes)
+    except Exception as e:
+        return _error(
+            f"Failed to update project '{project['name']}'",
+            e,
+            suggested="Check the keys: name, auto_open, auto_close, auto_start, scene_width, "
+            "scene_height, zoom, show_layers, snap_to_grid, show_grid, grid_size, "
+            "drawing_grid_size, show_interface_labels, supplier, variables",
+            project_id=project["project_id"],
+        )
+    unapplied = {k: v for k, v in changes.items() if updated.get(k) != v}
+    result: dict[str, Any] = {
+        "message": f"Project '{updated.get('name', project['name'])}' updated",
+        "project": _summary(updated),
+        "changed": sorted(k for k in changes if k not in unapplied),
+    }
+    if unapplied:
+        result["unapplied_properties"] = unapplied
+    return json.dumps(result, indent=2)
+
+
+async def duplicate_project_impl(
+    gns3: "AsyncGNS3Client",
+    name: str | None,
+    current_project_id: str | None,
+    new_name: str | None,
+    options: dict[str, Any] | None = None,
+) -> str:
+    """Copy a project (name or current) under new_name; the copy is not opened"""
+    if not new_name:
+        return _error(
+            "new_name is required for 'duplicate'",
+            code=ErrorCode.MISSING_PARAMETER.value,
+            suggested='project(action="duplicate", name="Lab", new_name="Lab copy")',
+        )
+    project, error = await resolve_project(gns3, name, current_project_id)
+    if error or project is None:
+        return error or project_not_found_error(name)
+    try:
+        if await gns3.find_project(new_name):
+            return _error(
+                f"Project '{new_name}' already exists",
+                code=ErrorCode.INVALID_PARAMETER.value,
+                suggested="Choose another new_name",
+            )
+    except GNS3AmbiguousNameError:
+        return _error(f"Projects named '{new_name}' already exist", code="INVALID_PARAMETER")
+    extra = dict(options or {})
+    reset_macs = bool(extra.pop("reset_mac_addresses", False))
+    try:
+        copy = await gns3.duplicate_project(
+            project["project_id"], new_name, reset_mac_addresses=reset_macs, options=extra
+        )
+    except Exception as e:
+        return _error(
+            f"Failed to duplicate project '{project['name']}'",
+            e,
+            suggested="See the GNS3 server log; a full disk or a node file in use can stop it",
+            project_id=project["project_id"],
+        )
+    return json.dumps(
+        {
+            "message": f"Project '{project['name']}' copied to '{new_name}'",
+            "source_project_id": project["project_id"],
+            "project": _summary(copy),
+        },
+        indent=2,
+    )
+
+
+async def export_project_impl(
+    gns3: "AsyncGNS3Client",
+    name: str | None,
+    current_project_id: str | None,
+    file: str | None,
+    options: dict[str, Any] | None = None,
+    ctx: Any = None,
+) -> str:
+    """Save a project as a portable archive in a file on the gns3-mcp machine"""
+    opts = dict(options or {})
+    unknown = sorted(set(opts) - EXPORT_OPTIONS)
+    if unknown:
+        return _error(
+            f"Unknown export options: {', '.join(unknown)}",
+            code=ErrorCode.INVALID_PARAMETER.value,
+            suggested="Options: " + ", ".join(sorted(EXPORT_OPTIONS)),
+        )
+    project, error = await resolve_project(gns3, name, current_project_id)
+    if error or project is None:
+        return error or project_not_found_error(name)
+    try:
+        dest = resolve_local_path(file, safe_file_name(project["name"]) + ".gns3project")
+    except LocalPathError as e:
+        return _error(str(e), code=ErrorCode.INVALID_PARAMETER.value)
+    overwrite = bool(opts.pop("overwrite", False))
+    if dest.exists() and not overwrite:
+        return _error(
+            f"{dest} already exists",
+            code=ErrorCode.INVALID_PARAMETER.value,
+            suggested='Pass another file, or options={"overwrite": true} to replace it',
+        )
+    reporter = ProgressReporter(ctx, f"Exporting {project['name']}")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        size = await gns3.export_project(project["project_id"], dest, progress=reporter, **opts)
+    except Exception as e:
+        return _error(
+            f"Failed to export project '{project['name']}'",
+            e,
+            suggested="Check the options and the free space on both machines",
+            project_id=project["project_id"],
+            file=str(dest),
+        )
+    finally:
+        await reporter.flush()
+    return json.dumps(
+        {
+            "message": f"Project '{project['name']}' exported",
+            "file": str(dest),
+            "size_bytes": size,
+            "project_id": project["project_id"],
+            "options": opts,
+        },
+        indent=2,
+    )
+
+
+async def import_project_impl(
+    gns3: "AsyncGNS3Client",
+    file: str | None,
+    new_name: str | None = None,
+    ctx: Any = None,
+) -> tuple[str, str]:
+    """Create a project from an archive on the gns3-mcp machine and open it
+
+    Returns (JSON, new project_id or "" on error).
+    """
+    try:
+        source = resolve_local_path(file)
+    except LocalPathError as e:
+        return _error(str(e), code=ErrorCode.INVALID_PARAMETER.value), ""
+    if not source.is_file():
+        return (
+            _error(
+                f"{source} is not a file",
+                code=ErrorCode.INVALID_PARAMETER.value,
+                suggested="Give the path of a .gns3project archive on the gns3-mcp machine",
+            ),
+            "",
+        )
+    if new_name:
+        try:
+            if await gns3.find_project(new_name):
+                return (
+                    _error(
+                        f"Project '{new_name}' already exists",
+                        code=ErrorCode.INVALID_PARAMETER.value,
+                        suggested="Choose another new_name",
+                    ),
+                    "",
+                )
+        except GNS3AmbiguousNameError:
+            return (
+                _error(f"Projects named '{new_name}' already exist", code="INVALID_PARAMETER"),
+                "",
+            )
+    reporter = ProgressReporter(ctx, f"Importing {source.name}")
+    try:
+        imported = await gns3.import_project(source, name=new_name, progress=reporter)
+    except Exception as e:
+        return (
+            _error(
+                f"Failed to import {source.name}",
+                e,
+                suggested="Check that the file is a GNS3 portable project archive",
+                file=str(source),
+            ),
+            "",
+        )
+    finally:
+        await reporter.flush()
+    project_id = imported["project_id"]
+    try:
+        opened = await gns3.open_project(project_id)
+    except Exception as e:
+        return (
+            _error(
+                f"Imported as '{imported.get('name')}' but failed to open it",
+                e,
+                suggested='Open it with project(action="open", name=...)',
+                project_id=project_id,
+            ),
+            "",
+        )
+    return (
+        json.dumps(
+            {
+                "message": f"Imported {source.name} as '{opened.get('name')}' and opened it",
+                "file": str(source),
+                "project": _summary(opened or imported),
+            },
+            indent=2,
+        ),
+        project_id,
+    )
+
+
+async def load_project_impl(gns3: "AsyncGNS3Client", file: str | None) -> tuple[str, str]:
+    """Open a .gns3 file on the GNS3 server's disk; returns (JSON, project_id or "")"""
+    if not file:
+        return (
+            _error(
+                "file is required for 'load': the .gns3 path on the GNS3 server",
+                code=ErrorCode.MISSING_PARAMETER.value,
+            ),
+            "",
+        )
+    try:
+        project = await gns3.load_project(file)
+    except Exception as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        suggested = (
+            "GNS3 loads a file by path only when its server runs with local = true in "
+            "gns3_server.conf; otherwise export the project and import the archive"
+            if status == 403
+            else "Check the path: it is on the GNS3 server, not on this machine"
+        )
+        return _error(f"Failed to load {file}", e, suggested=suggested, file=file), ""
+    return (
+        json.dumps(
+            {"message": f"Loaded '{project.get('name')}'", "project": _summary(project)},
+            indent=2,
+        ),
+        project["project_id"],
     )

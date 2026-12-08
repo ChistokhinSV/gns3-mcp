@@ -108,6 +108,7 @@ Environment variables (process env > --env-file or ./.env > ~/.gns3-mcp/.env):
   GNS3_PASSWORD      GNS3 password (required)
   MCP_API_KEY        API key for HTTP/SSE transport (required for http/sse)
   GNS3_MCP_ENV_FILE  User-level .env path (default: ~/.gns3-mcp/.env)
+  GNS3_MCP_TRANSFER_DIR  Project archives and image uploads (default: ~/.gns3-mcp/transfers)
         """,
     )
 

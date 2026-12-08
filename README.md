@@ -10,9 +10,11 @@ Model Context Protocol (MCP) server for GNS3 network lab automation. Control GNS
 
 - **One-command setup**: `uvx gns3-mcp configure <agent>` for Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Cline, Kiro, OpenCode, Codex and Gemini CLI - or ask your agent to install it from the [install page](https://chistokhinsv.github.io/gns3-mcp)
 - **Claude plugin**: one install for Claude Code and Cowork - the server plus a skill with lab workflows
-- **15 Tools**: CRUD-style tools with an `action` parameter (`project(action="open")`, `node(action="create")`, ...)
+- **16 Tools**: CRUD-style tools with an `action` parameter (`project(action="open")`, `node(action="create")`, ...)
 - **25 Resources**: Read-only data (projects, nodes, links, templates, sessions, proxies, topology report)
 - **5 Prompts**: Guided workflows (SSH setup, topology discovery, troubleshooting, lab setup, node setup)
+- **Projects and Snapshots**: get/update/duplicate projects, export and import portable archives (streamed, with progress), load `.gns3` files, snapshots by name with dry-run delete/restore
+- **Templates and Images**: create/update/duplicate/delete templates, upload or create disk images, see which templates use an image, prune with a dry run first
 - **Node Control**: Create from templates, start/stop/restart with wildcards (`*`, `Router*`, `R[123]`, JSON arrays) and parallel execution
 - **Node Hardware**: RAM, CPUs, adapters, QEMU disks (`hda`/`hdb`/`hdd`), CD-ROM image, QEMU options (e.g. `-cpu host`) on create and set; values GNS3 did not apply are reported back
 - **Console Access**: Batch telnet automation with pattern waits, wait-only mode, pagination handling, grep filtering
@@ -138,7 +140,8 @@ The `.mcpb` is an [MCP Bundle](https://github.com/modelcontextprotocol/mcpb) (ma
 | Tool | Actions / purpose |
 |------|-------------------|
 | `gns3_connection` | `check`, `retry`, `reconnect` |
-| `project` | `list`, `open`, `create`, `close`, `delete` (needs `confirm=True`) |
+| `project` | `list`, `open`, `create`, `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` (delete/restore need `confirm=True`) |
+| `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` (deletes need `confirm=True`) |
 | `node` | `list`, `create`, `delete` (pattern deletes need `confirm=True`), `set` (properties and start/stop/suspend/reload/restart) |
 | `link` | `list`, `batch` (connect / disconnect) |
 | `drawing` | `list`, `create`, `update`, `delete`, `batch` |
@@ -165,7 +168,21 @@ node(action="set", node_name="ops1", state_action="start")
 console(operations=[{"type": "read", "node_name": "ops1"}])  # first access: read only
 console(operations=[{"type": "send_and_wait", "node_name": "ops1",
                      "wait_pattern": "login:", "timeout": 180}])  # wait-only, sends nothing
+
+# Snapshot before a risky change; restore is a dry run until confirm=True
+project(action="snapshot_create", snapshot="before-ospf")
+project(action="snapshot_restore", snapshot="before-ospf", confirm=True)
+
+# Archive the lab to the machine running gns3-mcp (~/.gns3-mcp/transfers), bring it back
+project(action="export", options={"include_snapshots": True})
+project(action="import", file="My Lab.gns3project", new_name="My Lab restored")
 ```
+
+Project archives and uploaded images are files on the machine running gns3-mcp, not on the
+GNS3 server. A relative path is inside the transfer directory (`GNS3_MCP_TRANSFER_DIR`,
+default `~/.gns3-mcp/transfers`). Over stdio any absolute path works; over HTTP/SSE the server
+accepts only paths inside the transfer directory, so a remote client cannot read or
+overwrite other files.
 
 ## Manual setup
 
@@ -684,6 +701,7 @@ docker-compose up -d
 | `MCP_API_KEY` | Yes | - | Key clients send in the `MCP_API_KEY` header; container exits without it |
 | `HTTP_PORT` | No | `8000` | MCP server port |
 | `LOG_LEVEL` | No | `INFO` | Logging level |
+| `GNS3_MCP_TRANSFER_DIR` | No | `~/.gns3-mcp/transfers` | Where project archives and image uploads are read and written; HTTP/SSE clients can use only this directory |
 | `GNS3_MCP_UPDATE_CHECK` | No | `true` | `false`: `gns3_connection check` does not look up newer releases on PyPI |
 | `GNS3_USE_HTTPS` | No | `false` | Use HTTPS for GNS3 |
 | `GNS3_VERIFY_SSL` | No | `true` | Verify SSL certs |

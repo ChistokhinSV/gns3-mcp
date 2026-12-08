@@ -85,7 +85,7 @@ AsyncGNS3Client(
 | Images | `get_images`, `get_image`, `upload_image`, `create_qemu_image`, `delete_image`, `prune_images`, `install_images` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
 | Server | `get_version`, `server_version`, `supports`, `require`, `login` |
-| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_link`, `load_topology` (see below) |
+| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_image`, `find_templates_using_image`, `find_unused_images`, `find_link`, `load_topology` (see below) |
 | Files | `upload`, `download` (any endpoint that takes or returns a file; see below) |
 
 Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a method use
@@ -177,6 +177,7 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
 | `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link` |
 | `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot` |
+| `gns3v3.images` | `template_image_refs` (a template's image settings; Docker image names left out), `image_matches` (file name, relative or server path), `templates_using_image`, `unused_images` (what `prune_images` deletes; nodes may still use them), `find_image`, `find_templates_using_image`, `find_unused_images`, `TEMPLATE_IMAGE_FIELDS` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
 | `gns3v3.transfer` | `iter_source` (a file or bytes in chunks), `save_response` (a streamed answer to a file), `ProgressCallback`, `TRANSFER_TIMEOUT`, `CHUNK_SIZE` |
 

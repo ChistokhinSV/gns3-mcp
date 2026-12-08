@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.62.4 (MCP Server) / v0.4.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.63.0 (MCP Server) / v0.5.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.62.4 - PyPI README icon/links absolute (GM-125); gns3v3 0.4.0 helpers for the Ansible collection (GM-126)
+**Latest Release:** v0.63.0 - project snapshot/lifecycle actions + new `template` tool for templates and images (GM-124); gns3v3 0.5.0
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.62.4)
+### Recent Changes (v0.26.0 - v0.63.0)
+
+**v0.63.0** - GM-124: MCP actions for the GM-115 library calls. `project` += `get`, `update` (properties / new_name; read-back -> `unapplied_properties`; GNS3 3.0.6 IGNORES unknown ProjectUpdate keys, no 422), `duplicate` (new_name required, copy not opened), `export` (file on the MCP host, default `<transfer>/<safe name>.gns3project`, refuses overwrite unless `options.overwrite`; other options = library kwargs), `import` (opens + becomes current), `load` (server path; worked on the lab), `snapshot_list/create/delete/restore` (by name; delete/restore dry run unless confirm; restore re-opens project with VMs stopped). Target = `name` else current (`project_tools.resolve_project`). New tool `template` (16 tools; smoke test EXPECTED_TOOLS 16): `list/get/create/update/delete(options.prune_images)/duplicate(new_name default '<name> copy')` + `image_list` (templates using each) / `image_upload` (refuses existing name: GNS3 500) / `image_create` (vmdk sent as GNS3's 'vdmk') / `image_delete` (refused while a template names it) / `image_prune` (dry run lists unused + warns nodes may still boot from them; never confirm on the shared lab: 19 images/11.9 GB unused there). Template names kept unique (create/rename/duplicate refuse taken). `tools/local_files.py`: `GNS3_MCP_TRANSFER_DIR` (default `~/.gns3-mcp/transfers`), relative -> inside it; `build_http_app()` calls `confine_to_transfer_dir()` (HTTP/SSE: only inside); `ProgressReporter` = library progress -> `ctx.report_progress` (throttled 2 s). gns3v3 0.5.0: `gns3v3.images` (`TEMPLATE_IMAGE_FIELDS` qemu disks/cdrom/bios/kernel/initrd, dynamips `image`, iou `path`, docker excluded; `image_matches` filename / server path / relative path; `templates_using_image`, `unused_images`, `find_image` ambiguous -> `GNS3AmbiguousNameError`), `duplicate_template(name=)`. Root floor `gns3v3>=0.5.0`. Pre-existing: `node list format=json` returns a table (GM-128)
 
 **v0.62.4** - PyPI README fix (GM-125) + gns3v3 0.4.0 (GM-126, for collection chistokhinsv.gns3v3 = GM-118, own repo). PyPI renders README with no base URL: relative img/links 404'd; now absolute (`raw.githubusercontent.com/.../master/` for images, `github.com/.../blob/master/` for links); `test_packaging::test_pypi_readme_has_no_relative_urls` covers README.md + packages/gns3v3/README.md. gns3v3 0.4.0: `gns3v3.drawings` (`rectangle_svg`/`ellipse_svg`/`line_svg`/`text_svg`, html-escaped attrs; name = `data-name` attr on root `<svg>`: `drawing_name`/`set_drawing_name`/`named_drawings`/`find_drawing` -> `GNS3AmbiguousNameError`; GNS3 3.0.6 keeps SVG as sent, GUI edit drops it), `nodes.node_property(node, key)` (top-level vs `properties`, IOU adapters -> ethernet_adapters), `nodes.changed_properties(node, props)`, client `get_computes`, `create_project(project_id=)`, `find_drawing`, `download_node_file`, `write_node_file(bytes)` (octet-stream), `_quote_path` on project/node file paths. MCP `export_tools.create_*_svg` delegate to `gns3v3.drawings`. Root floor `gns3v3>=0.4.0`. GNS3 3.0.6 facts found by the collection's lab tests: open/close answer 204 (read project back), locked node/drawing delete = 409 (unlock first), image upload over an existing name = 500 (delete first), project file write into a missing folder = 404 (new project has no folders, not even `project-files/`), Ethernet switch always `started`
 
@@ -136,9 +138,9 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 **v0.26.0** - Multi-proxy support for isolated network access
 
 ### Current State
-- **15 Tools**: CRUD-style consolidation (v0.54.0: added notification tool)
-  - 10 CRUD tools with integrated `list` action or CRUD operations:
-    - Core: gns3_connection, project, node, link, drawing, project_docs, node_file, notification
+- **16 Tools**: CRUD-style consolidation (v0.54.0: notification; v0.63.0: template)
+  - 11 CRUD tools with integrated `list` action or CRUD operations:
+    - Core: gns3_connection, project (+ snapshots, export/import), template (+ images), node, link, drawing, project_docs, node_file, notification
     - SSH Proxy (v0.3.0): tftp, http_client
   - Batch-only console/SSH operations
   - Tool discovery with `search_tools()`
@@ -270,7 +272,7 @@ All linting configuration centralized in [pyproject.toml](pyproject.toml):
 ├── gns3_mcp/                    # Package source (PyPI gns3-mcp)
 ├── packages/gns3v3/             # PyPI gns3v3: GNS3 v3 API client (src/gns3v3, tests/, own README/CHANGELOG)
 │   ├── cli.py                   # `gns3-mcp` entry point, env/.env loading
-│   └── server/                  # main.py (15 tools, build_http_app), gns3_client.py, tools/, ...
+│   └── server/                  # main.py (16 tools, build_http_app), gns3_client.py, tools/, ...
 ├── mcp-server/                  # MCPB bundle (Claude Desktop)
 │   ├── manifest.json            # manifest 0.4, server.type "uv"
 │   ├── gns3_mcp_server.py       # bundle entry point
@@ -485,7 +487,7 @@ The skill lives in the plugin (v0.56.0): `plugin/skills/gns3-lab-automation/SKIL
 
 Manifest 0.4, `server.type: "uv"`: Claude Desktop installs deps from `mcp-server/pyproject.toml` (generated by `scripts/prepare_mcpb.py` from the root pyproject). No uv.exe or bootstrap in the bundle. Credentials reach the server via `mcp_config.env`, never args.
 - `just build` = prepare + `mcpb validate` + `mcpb pack` (CLI version `MCPB_CLI` in justfile, also pinned in CI)
-- `python scripts/smoke_test_mcpb.py` runs the packed bundle like Desktop does (`uv run --directory`) and checks initialize + 15 tools
+- `python scripts/smoke_test_mcpb.py` runs the packed bundle like Desktop does (`uv run --directory`) and checks initialize + 16 tools
 
 ### Regenerate Activity Diagrams
 

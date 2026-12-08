@@ -59,7 +59,15 @@ from tools.drawing_tools import (
 from tools.http_client_tools import (
     http_client_impl,
 )
+from tools.image_tools import (
+    create_image_impl,
+    delete_image_impl,
+    list_images_impl,
+    prune_images_impl,
+    upload_image_impl,
+)
 from tools.link_tools import set_connection_impl
+from tools.local_files import confine_to_transfer_dir
 from tools.node_tools import (
     configure_node_network_impl,
     create_node_impl,
@@ -72,7 +80,14 @@ from tools.project_tools import (
     close_project_impl,
     create_project_impl,
     delete_project_impl,
+    duplicate_project_impl,
+    export_project_impl,
+    get_project_details_impl,
+    import_project_impl,
+    load_project_impl,
     open_project_impl,
+    resolve_project,
+    update_project_impl,
 )
 from tools.resource_tools import (
     list_nodes as list_nodes_impl,
@@ -82,6 +97,20 @@ from tools.resource_tools import (
 )
 from tools.resource_tools import (
     query_resource as query_resource_impl,
+)
+from tools.snapshot_tools import (
+    create_snapshot_impl,
+    delete_snapshot_impl,
+    list_snapshots_impl,
+    restore_snapshot_impl,
+)
+from tools.template_tools import (
+    create_template_impl,
+    delete_template_impl,
+    duplicate_template_impl,
+    get_template_impl,
+    list_templates_impl,
+    update_template_impl,
 )
 from tools.tftp_tools import (
     tftp_impl,
@@ -922,68 +951,107 @@ async def notification(
 
 @mcp.tool(
     name="project",
-    tags={"project", "management", "idempotent"},
+    tags={"project", "management", "snapshot", "idempotent"},
     annotations={"idempotent": True},
 )
 async def project(
     ctx: Context,
     action: Annotated[
-        Literal["list", "open", "create", "close", "delete"],
-        "Action: 'list', 'open', 'create', 'close', or 'delete'",
+        Literal[
+            "list",
+            "open",
+            "create",
+            "close",
+            "delete",
+            "get",
+            "update",
+            "duplicate",
+            "export",
+            "import",
+            "load",
+            "snapshot_list",
+            "snapshot_create",
+            "snapshot_delete",
+            "snapshot_restore",
+        ],
+        "Action: list, open, create, close, delete, get, update, duplicate, export, import, "
+        "load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore",
     ],
     name: Annotated[
-        str | None, "Project name, exact (required for 'open', 'create' and 'delete')"
+        str | None,
+        "Project name, exact. Required for open/create/delete; for get, update, duplicate, "
+        "export and snapshot_* it defaults to the current project",
     ] = None,
     path: Annotated[str | None, "Optional project directory path (for 'create')"] = None,
     format: Annotated[
-        str, "Output format: 'table' (default) or 'json' (for 'list' action)"
+        str, "Output format: 'table' (default) or 'json' (for 'list' and 'snapshot_list')"
     ] = "table",
     confirm: Annotated[
         bool,
-        "'delete': True deletes the project; False (default) only describes what would be deleted",
+        "'delete', 'snapshot_delete', 'snapshot_restore': True acts; False (default) only "
+        "describes what would happen",
     ] = False,
+    new_name: Annotated[
+        str | None,
+        "'duplicate': name of the copy (required); 'import': name of the new project; "
+        "'update': rename",
+    ] = None,
+    properties: Annotated[
+        Dict[str, Any] | None,
+        "'update': settings to change, e.g. {'auto_close': False, 'grid_size': 75}",
+    ] = None,
+    file: Annotated[
+        str | None,
+        "'export': archive to write, 'import': archive to read, both on the machine running "
+        "gns3-mcp (relative = in the transfer dir); 'load': a .gns3 path on the GNS3 server",
+    ] = None,
+    snapshot: Annotated[str | None, "Snapshot name (for snapshot_* actions)"] = None,
+    options: Annotated[
+        Dict[str, Any] | None,
+        "'export': include_snapshots, include_images, reset_mac_addresses, keep_compute_ids, "
+        "compression (zip/zstd/bzip2/lzma/none), compression_level, overwrite; "
+        "'duplicate': reset_mac_addresses and other GNS3 duplicate fields",
+    ] = None,
 ) -> str:
-    """Manage GNS3 projects
-
-    CRUD-style project management tool.
+    """Manage GNS3 projects and their snapshots
 
     Actions:
         - list: List all projects
-        - open: Open a project by name
-        - create: Create a new project and auto-open it
-        - close: Close the currently opened project
+        - open: Open a project by name (becomes the current project)
+        - create: Create a new project and open it
+        - close: Close the current project
         - delete: Delete a project by exact name with all its nodes, disks and files
-          (WARNING: cannot be undone). Without confirm=True it is a dry run that deletes
-          nothing and returns the project's id, status and path
+          (cannot be undone). Without confirm=True it is a dry run
+        - get: Every setting of a project (name, or the current project)
+        - update: Change settings (properties) or rename (new_name); reports
+          `unapplied_properties`
+        - duplicate: Copy a project under new_name (the copy is not opened)
+        - export: Save a portable .gns3project archive to `file` on the machine running
+          gns3-mcp (default: <transfer dir>/<project>.gns3project; refuses to overwrite
+          unless options={"overwrite": True})
+        - import: Create a project from an archive `file` on the gns3-mcp machine, open it
+          and make it current
+        - load: Open a .gns3 file by its path on the GNS3 server (GNS3 allows this only
+          when its server runs with local = true)
+        - snapshot_list / snapshot_create: Snapshots of the project, by name
+        - snapshot_delete / snapshot_restore: by name; dry run unless confirm=True. A restore
+          replaces nodes, links and disks with the snapshot's; GNS3 re-opens the project
 
-    Args:
-        action: Project action to perform
-        name: Project name (required for open/create/delete)
-        path: Optional project directory path (create only)
-        format: Output format for 'list' action
-        confirm: Required (True) for 'delete' to actually delete
-
-    Returns:
-        JSON with ProjectInfo for created project, or list of projects
+    Local files: a relative `file` is inside the transfer directory (GNS3_MCP_TRANSFER_DIR,
+    default ~/.gns3-mcp/transfers). Over HTTP/SSE only paths inside it are allowed.
 
     Examples:
-        # List all projects
         >>> project(action="list")
-        >>> project(action="list", format="json")
-
-        # Open existing project
         >>> project(action="open", name="My Lab")
-
-        # Create new project
-        >>> project(action="create", name="Production Lab")
-        >>> project(action="create", name="Test Lab", path="/opt/gns3/projects")
-
-        # Close current project
-        >>> project(action="close")
-
-        # Delete a project (dry run first, then confirm)
-        >>> project(action="delete", name="Test Lab")
+        >>> project(action="create", name="Test Lab")
+        >>> project(action="delete", name="Test Lab")                 # dry run
         >>> project(action="delete", name="Test Lab", confirm=True)
+        >>> project(action="update", properties={"auto_close": False})
+        >>> project(action="duplicate", name="My Lab", new_name="My Lab v2")
+        >>> project(action="export", options={"include_snapshots": True})
+        >>> project(action="import", file="My Lab.gns3project", new_name="My Lab copy")
+        >>> project(action="snapshot_create", snapshot="before-ospf")
+        >>> project(action="snapshot_restore", snapshot="before-ospf", confirm=True)
     """
     app: IAppContext = ctx.request_context.lifespan_context
 
@@ -1019,6 +1087,171 @@ async def project(
         if deleted_id and deleted_id == app.current_project_id:
             app.current_project_id = None
         return result
+
+    elif action == "get":
+        return await get_project_details_impl(app.gns3, name, app.current_project_id)
+
+    elif action == "update":
+        return await update_project_impl(
+            app.gns3, name, app.current_project_id, properties, new_name
+        )
+
+    elif action == "duplicate":
+        return await duplicate_project_impl(
+            app.gns3, name, app.current_project_id, new_name, options
+        )
+
+    elif action == "export":
+        return await export_project_impl(app.gns3, name, app.current_project_id, file, options, ctx)
+
+    elif action == "import":
+        result, new_project_id = await import_project_impl(app.gns3, file, new_name, ctx)
+        if new_project_id:
+            app.current_project_id = new_project_id
+        return result
+
+    elif action == "load":
+        result, new_project_id = await load_project_impl(app.gns3, file)
+        if new_project_id:
+            app.current_project_id = new_project_id
+        return result
+
+    # snapshot_* act on a project: the one named, else the current one
+    target, error = await resolve_project(app.gns3, name, app.current_project_id)
+    if error or target is None:
+        return error or ""
+    if action == "snapshot_list":
+        return await list_snapshots_impl(app.gns3, target, format)
+    elif action == "snapshot_create":
+        return await create_snapshot_impl(app.gns3, target, snapshot)
+    elif action == "snapshot_delete":
+        return await delete_snapshot_impl(app.gns3, target, snapshot, confirm)
+    elif action == "snapshot_restore":
+        return await restore_snapshot_impl(app.gns3, target, snapshot, confirm)
+    raise ValueError(f"Unknown action: {action}")
+
+
+@mcp.tool(
+    name="template",
+    tags={"template", "image", "management"},
+)
+async def template(
+    ctx: Context,
+    action: Annotated[
+        Literal[
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "duplicate",
+            "image_list",
+            "image_upload",
+            "image_create",
+            "image_delete",
+            "image_prune",
+        ],
+        "Action: list, get, create, update, delete, duplicate (templates); image_list, "
+        "image_upload, image_create, image_delete, image_prune (disk images)",
+    ],
+    name: Annotated[
+        str | None, "Template name, exact (get, create, update, delete, duplicate)"
+    ] = None,
+    new_name: Annotated[
+        str | None, "'duplicate': name of the copy (default '<name> copy'); 'update': rename"
+    ] = None,
+    properties: Annotated[
+        Dict[str, Any] | None,
+        "'create': the template (template_type required, e.g. qemu, vpcs, docker, "
+        "ethernet_switch, plus its settings like ram, adapters, hda_disk_image); "
+        "'update': settings to change",
+    ] = None,
+    image: Annotated[
+        str | None,
+        "Image file name on the GNS3 server, or its path below the images folder "
+        "(image_upload: name to store it under, default the file's name; image_create; "
+        "image_delete)",
+    ] = None,
+    file: Annotated[
+        str | None,
+        "'image_upload': the image file on the machine running gns3-mcp (relative = in the "
+        "transfer dir)",
+    ] = None,
+    image_type: Annotated[str | None, "'image_list': only 'qemu', 'ios' or 'iou' images"] = None,
+    size_mb: Annotated[int | None, "'image_create': disk size in MB"] = None,
+    options: Annotated[
+        Dict[str, Any] | None,
+        "'delete': prune_images; 'image_upload': install_appliances; 'image_create': format "
+        "(qcow2 default, qcow, vpc, vdi, vmdk) and qemu-img options (preallocation, "
+        "cluster_size, ...)",
+    ] = None,
+    format: Annotated[
+        str, "Output format: 'table' (default) or 'json' (list, image_list)"
+    ] = "table",
+    confirm: Annotated[
+        bool,
+        "'delete', 'image_delete', 'image_prune': True acts; False (default) only describes "
+        "what would be deleted",
+    ] = False,
+) -> str:
+    """Manage GNS3 templates and the disk images they boot from
+
+    Template actions (by exact name):
+        - list: All templates with type, category and image files
+        - get: Every setting of one template
+        - create: New template from properties (template_type required; compute_id defaults
+          to "local"). Image files must already be on the server (image_list / image_upload)
+        - update: Change settings (properties) or rename (new_name). Nodes made from the
+          template earlier keep their own settings
+        - duplicate: Copy a template under new_name
+        - delete: Dry run unless confirm=True. Nodes made from it stay. options
+          {"prune_images": True} also deletes its images no other template uses
+
+    Image actions:
+        - image_list: Images on the GNS3 server with size and the templates that use them
+        - image_upload: Send `file` from the gns3-mcp machine (streamed, progress reported)
+        - image_create: Empty Qemu disk of size_mb (e.g. a second disk for a VM)
+        - image_delete: Dry run unless confirm=True; GNS3 refuses while a template uses it
+        - image_prune: Delete every image no template uses. Dry run lists them unless
+          confirm=True. Nodes may still boot from such images: check projects first
+
+    Examples:
+        >>> template(action="list")
+        >>> template(action="create", name="Alpine", properties={"template_type": "qemu",
+        ...          "hda_disk_image": "alpine.qcow2", "ram": 256, "adapters": 2})
+        >>> template(action="update", name="Alpine", properties={"ram": 512})
+        >>> template(action="duplicate", name="Alpine", new_name="Alpine big")
+        >>> template(action="delete", name="Alpine big", confirm=True)
+        >>> template(action="image_upload", file="C:/images/alpine.qcow2")
+        >>> template(action="image_create", image="empty60G.qcow2", size_mb=61440)
+        >>> template(action="image_prune")                               # dry run
+    """
+    app: IAppContext = ctx.request_context.lifespan_context
+    gns3 = app.gns3
+
+    if action == "list":
+        return await list_templates_impl(gns3, format)
+    elif action == "get":
+        return await get_template_impl(gns3, name)
+    elif action == "create":
+        return await create_template_impl(gns3, name, properties)
+    elif action == "update":
+        return await update_template_impl(gns3, name, properties, new_name)
+    elif action == "delete":
+        return await delete_template_impl(gns3, name, confirm, options)
+    elif action == "duplicate":
+        return await duplicate_template_impl(gns3, name, new_name)
+    elif action == "image_list":
+        return await list_images_impl(gns3, image_type, format)
+    elif action == "image_upload":
+        return await upload_image_impl(gns3, file, image, options, ctx)
+    elif action == "image_create":
+        return await create_image_impl(gns3, image, size_mb, options)
+    elif action == "image_delete":
+        return await delete_image_impl(gns3, image, confirm)
+    elif action == "image_prune":
+        return await prune_images_impl(gns3, confirm)
+    raise ValueError(f"Unknown action: {action}")
 
 
 @mcp.tool(
@@ -2087,8 +2320,45 @@ TOOL_REGISTRY = {
         "categories": ["project", "management"],
         "capabilities": ["CRUD", "idempotent"],
         "resources": ["projects://"],
-        "description": "Manage GNS3 projects (list, open, create, close, delete)",
-        "actions": ["list", "open", "create", "close", "delete"],
+        "description": "Manage GNS3 projects and snapshots (list, open, create, close, delete, "
+        "get, update, duplicate, export, import, load, snapshot_*)",
+        "actions": [
+            "list",
+            "open",
+            "create",
+            "close",
+            "delete",
+            "get",
+            "update",
+            "duplicate",
+            "export",
+            "import",
+            "load",
+            "snapshot_list",
+            "snapshot_create",
+            "snapshot_delete",
+            "snapshot_restore",
+        ],
+    },
+    "template": {
+        "categories": ["template", "image", "management"],
+        "capabilities": ["CRUD"],
+        "resources": ["templates://"],
+        "description": "Manage templates (list, get, create, update, delete, duplicate) and "
+        "disk images (image_list, image_upload, image_create, image_delete, image_prune)",
+        "actions": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "duplicate",
+            "image_list",
+            "image_upload",
+            "image_create",
+            "image_delete",
+            "image_prune",
+        ],
     },
     "node": {
         "categories": ["node", "topology"],
@@ -2185,7 +2455,7 @@ async def search_tools(
     ctx: Context,
     category: Annotated[
         str | None,
-        "Filter by category: project, node, console, ssh, drawing, resource, docker, connection, docs, management, device-access, topology, visualization, discovery",
+        "Filter by category: project, node, template, image, console, ssh, drawing, resource, docker, connection, docs, management, device-access, topology, visualization, discovery",
     ] = None,
     capability: Annotated[
         str | None, "Filter by capability: CRUD, batch, wildcard, parallel, idempotent"
@@ -2490,6 +2760,9 @@ def build_http_app(transport: str = "http") -> Any:
         )
 
     # sse_app() is gone in FastMCP 3.x; http_app(transport=...) works on 2.13+ and 3.x
+    # A remote client may read and write local files only inside the transfer dir (GM-124)
+    confine_to_transfer_dir()
+
     app = mcp.http_app(transport="sse" if transport == "sse" else "http")
 
     async def verify_api_key(request: Request, call_next):

@@ -1,6 +1,6 @@
 ---
 name: gns3-lab-automation
-description: Build, wire, configure and troubleshoot GNS3 network labs through the gns3 MCP tools - projects, nodes (RAM, CPUs, QEMU disks, CD-ROM, options), links, device consoles, SSH, drawings and topology export. Use when the user mentions GNS3, a network lab or topology, lab routers/switches/firewalls/VMs, or asks to create, start, cable, configure or debug lab devices.
+description: Build, wire, configure and troubleshoot GNS3 network labs through the gns3 MCP tools - projects, snapshots, project archives, templates, disk images, nodes (RAM, CPUs, QEMU disks, CD-ROM, options), links, device consoles, SSH, drawings and topology export. Use when the user mentions GNS3, a network lab or topology, lab routers/switches/firewalls/VMs, or asks to create, start, cable, configure or debug lab devices.
 ---
 
 # GNS3 Lab Automation
@@ -25,7 +25,8 @@ The tools come from the `gns3` MCP server (PyPI package `gns3-mcp`), which runs 
 
 | Tool | Use it for |
 |---|---|
-| `project` | `list`, `open` (by name), `create` (auto-opens), `close`, `delete` (dry run unless `confirm=True`) |
+| `project` | `list`, `open` (by name), `create` (auto-opens), `close`, `delete`; `get`, `update`, `duplicate`, `export`, `import`, `load`; `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` |
+| `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images: `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` |
 | `node` | `list`, `create` from a template, `delete`, `set` (properties and start/stop/suspend/reload/restart; wildcards) |
 | `link` | `list`, `batch` connect/disconnect (validated before anything changes) |
 | `console` | batch of `send`, `send_and_wait`, `read`, `keystroke` on telnet consoles |
@@ -47,7 +48,8 @@ The tools come from the `gns3` MCP server (PyPI package `gns3-mcp`), which runs 
 3. **Nodes boot slowly.** `node(action="set", state_action="start")` waits up to ~60 s for `started`; consoles and SSH need the OS to finish booting after that.
 4. **Console first-access rule.** The first batch for a node that was never accessed may only contain `read` ops; other ops are skipped. Read once, then send. A console that dropped (node restart, network reset) is reopened by the next op with the read-first state kept; that result carries `warnings`.
 5. **Trust the reports.** A `node` result with `unapplied_properties` or `Warning: not applied by GNS3` means GNS3 ignored those keys - fix the key name for that node type instead of retrying. Error `details` carry GNS3's reason (missing image, connected switch, node must be stopped).
-6. **Record what you build** (IPs, logins, purpose) with `project_docs(action="update")`.
+6. **Dry runs first.** Deleting or overwriting actions (project/snapshot/template/image delete, `snapshot_restore`, `image_prune`, node delete by pattern) only describe what they would do until `confirm=True`. Show the user the dry run before confirming.
+7. **Record what you build** (IPs, logins, purpose) with `project_docs(action="update")`.
 
 ## Find things
 
@@ -117,6 +119,30 @@ node(action="delete", node_name="afs-*", confirm=True)    # pattern: deletes eve
 ```
 
 Check `matched_nodes` from the dry run before repeating with `confirm=True`.
+
+## Save, copy and restore labs
+
+```python
+project(action="snapshot_create", snapshot="before-ospf")      # before a risky change
+project(action="snapshot_restore", snapshot="before-ospf")     # dry run, then confirm=True
+project(action="duplicate", new_name="Lab1 v2")                # copy of the current project
+project(action="export")                                       # archive on the gns3-mcp host
+project(action="import", file="Lab1.gns3project", new_name="Lab1 restored")
+```
+
+Snapshots go by name. A restore re-opens the project with its nodes stopped: start them again. Export/import files live on the machine running gns3-mcp (relative paths: `~/.gns3-mcp/transfers`).
+
+## Templates and disk images
+
+```python
+template(action="image_list")                                  # what is on the server, used by
+template(action="image_upload", file="C:/images/vyos.qcow2")   # from the gns3-mcp host
+template(action="create", name="VyOS", properties={"template_type": "qemu",
+         "hda_disk_image": "vyos.qcow2", "ram": 1024, "adapters": 4})
+template(action="image_create", image="ops1-60G.qcow2", size_mb=61440)   # empty data disk
+```
+
+Never confirm `image_prune` without the user: it deletes every image no template names, even ones nodes still boot from.
 
 ## Configure devices over the console
 
@@ -194,7 +220,7 @@ notification(action="read", mode="diff", filter_action="node.updated")   # or 'l
 | "No project opened" / wrong project | `project(action="list")`, then `open` |
 | Console times out | node `started`? read `last_page` to see the real prompt; boot may still run - wait-only `send_and_wait` |
 | `unapplied_properties` / "not applied by GNS3" | key unknown for that node type; check `nodes://<pid>/<nid>` |
-| `The image '<x>' is missing` | upload the image to the GNS3 server first |
+| `The image '<x>' is missing` | `template(action="image_list")`, then `image_upload` it |
 | `Cannot change ports on a switch that is already connected` | disconnect its links, resize, reconnect |
 | SSH `SSH_DISCONNECTED` | re-run `configure` with `force: True` |
 | Link "port in use" | `link list`, disconnect the old link in the same batch |

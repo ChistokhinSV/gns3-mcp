@@ -5,6 +5,35 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.0] - 2026-12-08 - Snapshots, Project Archives, Templates and Images
+
+### Added
+- **`project` snapshots and lifecycle actions** (GM-124): `get`, `update` (settings or
+  `new_name`; keys GNS3 ignores come back as `unapplied_properties`), `duplicate`, `export`
+  (portable archive to a file; `include_snapshots`, `include_images`, `compression`, ...),
+  `import` (opens the new project and makes it current), `load` (a `.gns3` path on the GNS3
+  server), `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore`. These act
+  on `name`, else the current project. Snapshots go by name (GNS3 changes their ids on every
+  reload); delete and restore are dry runs unless `confirm=True`.
+- **New `template` tool** (16 tools now): templates `list`, `get`, `create`, `update`,
+  `delete` (`options={"prune_images": True}` also deletes its images no other template uses),
+  `duplicate` (the copy gets `new_name`, default `<name> copy`); disk images `image_list`
+  (with the templates that use each), `image_upload` (streamed, progress notifications),
+  `image_create` (empty Qemu disk), `image_delete`, `image_prune`. Deletes and prune are dry
+  runs unless `confirm=True`; the prune dry run lists the images and warns that nodes may still
+  boot from them. Template names stay unique: create, rename and duplicate refuse a taken name.
+- **Local transfer directory** for archives and uploads: `GNS3_MCP_TRANSFER_DIR` (default
+  `~/.gns3-mcp/transfers`); relative paths go there. Over HTTP/SSE only paths inside it are
+  accepted, so a remote client cannot read or overwrite other files on the service's machine.
+  `export` refuses to overwrite a file unless `options={"overwrite": True}`.
+
+### Changed
+- `gns3-mcp` depends on `gns3v3>=0.5.0`.
+
+### Library
+- **gns3v3 0.5.0**: `gns3v3.images` (which templates use an image, what `prune_images`
+  deletes, `find_image`), `duplicate_template(name=)` renames the copy.
+
 ## [0.62.4] - 2026-12-08 - Icon on PyPI, gns3v3 0.4.0
 
 ### Fixed
