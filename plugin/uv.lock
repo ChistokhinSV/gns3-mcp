@@ -399,18 +399,18 @@ server = [
 
 [[package]]
 name = "gns3-lab-plugin"
-version = "0.64.2"
+version = "0.65.0"
 source = { virtual = "." }
 dependencies = [
     { name = "gns3-mcp" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "gns3-mcp", specifier = "==0.64.2" }]
+requires-dist = [{ name = "gns3-mcp", specifier = "==0.65.0" }]
 
 [[package]]
 name = "gns3-mcp"
-version = "0.64.2"
+version = "0.65.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cairosvg" },
@@ -422,9 +422,9 @@ dependencies = [
     { name = "tabulate" },
     { name = "telnetlib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/15/52/4eb220fe725dd7c6856af56380a878b50402338b05e77eab74c4ec1e3bc6/gns3_mcp-0.64.2.tar.gz", hash = "sha256:9b8da5148052d680b7f269b9ad183e4d821215d7fc1d462229606b6788e521c9", size = 221394, upload-time = "2026-12-09T12:49:11.659Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/74/3f32cdb835cb183ba8e39737a86257caf3b768dcf1ddc61596ca95f2d401/gns3_mcp-0.65.0.tar.gz", hash = "sha256:50d9a8969c58c404ca5651bf4a57c0c78e7ce1009f93de038507ebef629e1d14", size = 223631, upload-time = "2026-12-09T17:38:48.477Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/85/38a69e3a603e2973389a0a0fbdc023bc2e0da8773d86076fe6495e68dc10/gns3_mcp-0.64.2-py3-none-any.whl", hash = "sha256:98e17f3dd2cebb8eff0ba9b57b63e2abd5d740a68385d0f2d3708c1e8efba267", size = 229479, upload-time = "2026-12-09T12:49:10.57Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/23/c7b2e5c3dc2bd5968a4d08289f7e3d736d1b72ba8d501f3a6f9d2068e701/gns3_mcp-0.65.0-py3-none-any.whl", hash = "sha256:0a60c334701ebcee466cfa581745e629594fb18ae7fc1d0020cb3bd0f67e2593", size = 231914, upload-time = "2026-12-09T17:38:46.548Z" },
 ]
 
 [[package]]
