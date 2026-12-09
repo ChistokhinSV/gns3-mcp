@@ -24,6 +24,7 @@ from . import find as _find
 from . import images as _images
 from . import links as _links
 from . import nodes as _nodes
+from . import notifications as _notifications
 from . import transfer as _transfer
 from .errors import GNS3APIError, GNS3Error, GNS3NotFoundError, GNS3UnsupportedError, api_error
 from .transfer import TRANSFER_TIMEOUT, ProgressCallback, UploadSource
@@ -362,11 +363,6 @@ class AsyncGNS3Client:
         result: dict[str, Any] = await self.call("GET", "/version", auth=False)
         return result
 
-    async def get_computes(self) -> list[dict[str, Any]]:
-        """GET /v3/computes - the computes (servers that run nodes) of this controller"""
-        result: list[dict[str, Any]] = await self.call("GET", "/computes")
-        return result
-
     async def server_version(self, refresh: bool = False) -> ServerVersion:
         """The server's version, read once and cached"""
         if self._server_version is None or refresh:
@@ -386,6 +382,132 @@ class AsyncGNS3Client:
             raise GNS3UnsupportedError(
                 feature, str(await self.server_version()), f"{major}.{minor}"
             )
+
+    # ---- computes -------------------------------------------------------------------------
+
+    async def get_computes(self) -> list[dict[str, Any]]:
+        """GET /v3/computes - the computes (servers that run nodes) added to this controller
+
+        The built-in "local" compute is not listed (GNS3 keeps it out of its database);
+        compute_id "local" still works for the routes below that take one.
+        """
+        result: list[dict[str, Any]] = await self.call("GET", "/computes")
+        return result
+
+    async def get_compute(self, compute_id: str) -> dict[str, Any]:
+        """GET /v3/computes/{id} - one added compute; its password reads "**********"
+
+        Not for "local": GNS3 3.0 looks the id up as a UUID and answers 500.
+        """
+        result: dict[str, Any] = await self.call("GET", f"/computes/{_quote(compute_id)}")
+        return result
+
+    async def create_compute(
+        self, compute: dict[str, Any], *, connect: bool = False
+    ) -> dict[str, Any]:
+        """POST /v3/computes - add a compute (another GNS3 server that runs nodes)
+
+        compute: protocol ("http" or "https"), host, port, user, password; optional name and
+        compute_id (an id in use answers 400). GNS3 3.0 needs a password: without one it
+        answers 500 and stores nothing, so this raises GNS3UnsupportedError there.
+        connect=True makes GNS3 connect at once (an unreachable host fails the call);
+        otherwise it connects when the compute is first needed or on connect_compute().
+        """
+        if not compute.get("password"):
+            await self.require("compute_without_password")
+        result: dict[str, Any] = await self.call(
+            "POST", "/computes", params={"connect": _flag(connect)}, json=compute
+        )
+        return result
+
+    async def update_compute(self, compute_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/computes/{id} - change protocol, host, port, user, password or name"""
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/computes/{_quote(compute_id)}", json=changes
+        )
+        return result
+
+    async def delete_compute(self, compute_id: str) -> None:
+        """DELETE /v3/computes/{id} - remove an added compute (404 if there is none)"""
+        await self.call("DELETE", f"/computes/{_quote(compute_id)}")
+
+    async def connect_compute(self, compute_id: str) -> None:
+        """POST /v3/computes/{id}/connect - connect GNS3 to the compute now (nothing if it is
+        connected; 409 with GNS3's reason when the host does not answer)"""
+        await self.call("POST", f"/computes/{_quote(compute_id)}/connect")
+
+    async def get_compute_docker_images(self, compute_id: str = "local") -> list[dict[str, Any]]:
+        """GET /v3/computes/{id}/docker/images - the Docker images on that compute, as
+        [{"image": "name:tag"}, ...] (409 when GNS3 cannot reach the compute)"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/computes/{_quote(compute_id)}/docker/images"
+        )
+        return result
+
+    async def get_compute_virtualbox_vms(self, compute_id: str = "local") -> list[dict[str, Any]]:
+        """GET /v3/computes/{id}/virtualbox/vms - [{"vmname", "ram"}, ...] (409 when
+        VirtualBox is not installed there)"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/computes/{_quote(compute_id)}/virtualbox/vms"
+        )
+        return result
+
+    async def get_compute_vmware_vms(self, compute_id: str = "local") -> list[dict[str, Any]]:
+        """GET /v3/computes/{id}/vmware/vms - [{"vmname", "vmx_path"}, ...] (409 when VMware
+        is not installed there)"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/computes/{_quote(compute_id)}/vmware/vms"
+        )
+        return result
+
+    async def get_compute_auto_idlepc(
+        self, platform: str, image: str, ram: int, compute_id: str = "local"
+    ) -> str:
+        """POST /v3/computes/{id}/dynamips/auto_idlepc - the Idle-PC value for an IOS image
+        (platform such as "c7200", image file name, ram in MB) without a project of yours
+
+        GNS3 makes a temporary project named "AUTOIDLEPC" with one router, measures, and
+        deletes it. It first deletes every project with that name, so never give one of
+        yours that name. Takes up to minutes.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST",
+            f"/computes/{_quote(compute_id)}/dynamips/auto_idlepc",
+            json={"platform": platform, "image": image, "ram": ram},
+            timeout=httpx.Timeout(DEFAULT_TIMEOUT, read=IDLEPC_TIMEOUT),
+        )
+        return str(result.get("idlepc", ""))
+
+    # ---- notifications --------------------------------------------------------------------
+
+    def notifications(
+        self,
+        project_id: str | None = None,
+        *,
+        pings: bool = False,
+        reconnect: bool = True,
+        read_timeout: float = _notifications.NOTIFICATION_READ_TIMEOUT,
+        retry_delay: float = _notifications.RETRY_DELAY,
+        max_retry_delay: float = _notifications.MAX_RETRY_DELAY,
+    ) -> _notifications.NotificationStream:
+        """The controller's notifications (no project_id: projects, computes, templates, some
+        log messages) or one project's (nodes, links, drawings, snapshot restores, log
+        messages), reconnecting after a dropped connection. Async only:
+
+            async for event in gns3.notifications(project_id):
+                print(event["action"], event["event"])
+
+        See gns3v3.notifications.NotificationStream.
+        """
+        return _notifications.NotificationStream(
+            self,
+            project_id,
+            pings=pings,
+            reconnect=reconnect,
+            read_timeout=read_timeout,
+            retry_delay=retry_delay,
+            max_retry_delay=max_retry_delay,
+        )
 
     # ---- projects -------------------------------------------------------------------------
 
@@ -1312,6 +1434,11 @@ class AsyncGNS3Client:
         """The templates whose image settings name this image (as get_images/find_image
         return it)"""
         return await _images.find_templates_using_image(self, image)
+
+    async def find_compute(self, name: str) -> dict[str, Any] | None:
+        """The added compute with this exact name, or None (never "local": GNS3 does not
+        list it)"""
+        return await _find.find_compute(self, name)
 
     async def find_unused_images(self, image_type: str | None = None) -> list[dict[str, Any]]:
         """The images no template names: what prune_images deletes (nodes may still use

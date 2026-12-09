@@ -7,7 +7,8 @@ port usage, checking link changes, link filters), gns3v3.find (lookup by name),
 gns3v3.drawings (SVG shapes and text, drawings by name), gns3v3.images (which templates use
 an image, what prune deletes), gns3v3.projects, gns3v3.transfer (streamed uploads and
 downloads with progress), gns3v3.capture (a link's live packet capture saved to a file,
-whole packets only).
+whole packets only), gns3v3.notifications (the controller's or a project's event stream,
+reconnecting).
 """
 
 from .capture import SavedCapture
@@ -27,11 +28,12 @@ from .errors import (
 )
 from .links import Port, Topology
 from .nodes import CreatedNode, NodeUpdate
+from .notifications import NotificationStream
 from .projects import DeleteFailureHint
 from .sync import GNS3Client
 from .version import FEATURES, ServerVersion
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "FEATURES",
@@ -52,6 +54,7 @@ __all__ = [
     "GNS3PermissionError",
     "GNS3UnsupportedError",
     "NodeUpdate",
+    "NotificationStream",
     "Port",
     "SavedCapture",
     "ServerVersion",

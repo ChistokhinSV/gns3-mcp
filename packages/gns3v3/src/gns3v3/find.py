@@ -63,3 +63,12 @@ async def find_snapshot(
     GNS3 allows several snapshots with one name (GNS3AmbiguousNameError then).
     """
     return find_named(await client.get_snapshots(project_id), name, "snapshot")
+
+
+async def find_compute(client: AsyncGNS3Client, name: str) -> dict[str, Any] | None:
+    """The compute with this name, or None
+
+    GNS3 lists only the computes added to it (GET /computes); the built-in "local" compute
+    is not among them, so it is never found by name.
+    """
+    return find_named(await client.get_computes(), name, "compute")

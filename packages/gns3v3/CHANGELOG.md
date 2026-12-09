@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.7.0
+
+Computes and the notification streams (GM-116, part 2). Tested against GNS3 3.0.6.
+
+- Computes: `get_compute`, `create_compute(compute, connect=False)`, `update_compute`,
+  `delete_compute`, `connect_compute` (409 with GNS3's reason when the host does not answer),
+  `get_compute_docker_images`, `get_compute_virtualbox_vms`, `get_compute_vmware_vms`
+  (compute_id defaults to `"local"`; 409 when VirtualBox or VMware is not installed there),
+  `get_compute_auto_idlepc(platform, image, ram)` (300 s read timeout; GNS3 deletes every
+  project named `AUTOIDLEPC`), `find_compute` (in `gns3v3.find` too). `get_computes` moved
+  to the computes section
+- GNS3 3.0 facts: the built-in `local` compute is not listed and `GET /computes/local`
+  answers 500 (GNS3 looks it up as a UUID); a new compute without a password answers 500 and
+  is not stored, so `create_compute` raises `GNS3UnsupportedError` there (FEATURES
+  `compute_without_password`, 3.1); the compute id comes from GNS3, an id in use answers 400;
+  passwords read back as `**********`
+- `gns3v3.notifications`: `NotificationStream` (also `client.notifications(project_id)`,
+  async only) yields the controller's or a project's events as dicts, without GNS3's 5 s
+  pings unless `pings=True` (`last_ping` keeps the latest: the server's CPU, memory and disk
+  use). Reads with a 30 s timeout (`NOTIFICATION_READ_TIMEOUT`) instead of waiting forever,
+  so a dead connection is noticed; it connects again after 5 s, doubling up to 60 s
+  (`reconnect=False` ends instead). 404 (missing project) and a failed new login end the
+  loop with the error. State for other tasks: `connected`, `error`, `connections`,
+  `last_event_at`. `iter_notifications` is one connection; `parse_notification` skips blank
+  and broken lines
+- Seen on GNS3 3.0.6: the controller stream has `project.*`, `compute.*`, `template.*` and
+  some `log.warning`; node, link and drawing events only come on a project's stream; every
+  compute event comes twice; ending an HTTP project stream does not close the project, even
+  with `auto_close` on: GNS3's close-after-5-s runs in the stream's cleanup and is cancelled
+  with it (the web UI's WebSocket stream does close it)
+
 ## 0.6.0
 
 Link filters, packet capture, bulk node actions and more node and project endpoints (GM-116,

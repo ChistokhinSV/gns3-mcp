@@ -1,7 +1,8 @@
 # gns3v3
 
 Python client for the [GNS3](https://www.gns3.com/) v3 REST API: projects, snapshots, nodes,
-links, templates, images, drawings and files on a GNS3 3.0 or 3.1 server.
+links, templates, images, drawings, computes, files and live notifications on a GNS3 3.0 or
+3.1 server.
 
 - async (`AsyncGNS3Client`, httpx) and blocking (`GNS3Client`) clients with the same methods
 - JWT login on first use, and one new login when the server answers 401 (expired token)
@@ -13,6 +14,8 @@ links, templates, images, drawings and files on a GNS3 3.0 or 3.1 server.
   progress
 - link filters (delay, loss, corruption, BPF) checked before they are sent, and a link's live
   packet capture saved to a pcap file
+- the controller's and a project's notification stream as events, reconnecting after a
+  dropped or silent connection
 - typed (`py.typed`); one dependency: httpx
 
 It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
@@ -87,8 +90,10 @@ AsyncGNS3Client(
 | Templates | `get_templates`, `get_template`, `create_template`, `update_template`, `delete_template`, `duplicate_template` |
 | Images | `get_images`, `get_image`, `upload_image`, `create_qemu_image`, `delete_image`, `prune_images`, `install_images` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
+| Computes | `get_computes`, `get_compute`, `create_compute`, `update_compute`, `delete_compute`, `connect_compute`, `get_compute_docker_images`, `get_compute_virtualbox_vms`, `get_compute_vmware_vms`, `get_compute_auto_idlepc` |
+| Notifications | `notifications` (async only; see below) |
 | Server | `get_version`, `server_version`, `supports`, `require`, `login` |
-| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_image`, `find_templates_using_image`, `find_unused_images`, `find_link`, `load_topology` (see below) |
+| Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_compute`, `find_image`, `find_templates_using_image`, `find_unused_images`, `find_link`, `load_topology` (see below) |
 | Files | `upload`, `download` (any endpoint that takes or returns a file; see below) |
 
 Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a method use
@@ -96,12 +101,12 @@ Results are the JSON GNS3 returns (dicts and lists). For any endpoint without a 
 retry a 401 the same way:
 
 ```python
-computes = await gns3.call("GET", "/computes")
-await gns3.call("POST", f"/projects/{project_id}/nodes/{node_id}/duplicate", json={"x": 0, "y": 0})
+statistics = await gns3.call("GET", "/statistics")
+await gns3.call("PUT", "/gns3vm", json={"enable": False})
 
-async with gns3.stream("GET", "/notifications") as response:
-    async for line in response.aiter_lines():
-        print(line)
+async with gns3.stream("GET", f"/projects/{project_id}/files/project.gns3") as response:
+    async for chunk in response.aiter_bytes():
+        ...
 ```
 
 Paths are relative to `/v3`.
@@ -179,9 +184,10 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 |---|---|
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
 | `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link`; filters: `check_link_filters`, `normalize_link_filters`, `set_link_filters`; `recreate_link`, `resume_link`, `unisolate_node` (GNS3 3.0 workarounds) |
-| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot` |
+| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot`, `find_compute` |
 | `gns3v3.images` | `template_image_refs` (a template's image settings; Docker image names left out), `image_matches` (file name, relative or server path), `templates_using_image`, `unused_images` (what `prune_images` deletes; nodes may still use them), `find_image`, `find_templates_using_image`, `find_unused_images`, `TEMPLATE_IMAGE_FIELDS` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
+| `gns3v3.notifications` | `NotificationStream` (reconnecting, state: `connected`, `error`, `connections`, `last_ping`), `iter_notifications` (one connection), `parse_notification`, `notifications_path`, `NOTIFICATION_READ_TIMEOUT` |
 | `gns3v3.capture` | `save_capture` (a live capture stream to a file, whole packets, until a duration, idle time or size limit), `SavedCapture`, `PcapCutter`, `CAPTURE_TIMEOUT` |
 | `gns3v3.transfer` | `iter_source` (a file or bytes in chunks), `save_response` (a streamed answer to a file), `ProgressCallback`, `TRANSFER_TIMEOUT`, `CHUNK_SIZE` |
 
@@ -216,6 +222,49 @@ link without filters stays dead after GNS3 resumes it (fixed in 3.1). On 3.0,
 again between the same ports (`recreate_link`): it gets a new link_id, and a capture on it
 ends. Avoid `reset_link` on 3.0.6: afterwards GNS3 no longer counts the link on its ports and
 nodes until the project is opened again.
+
+### Notifications
+
+GNS3 streams what changes as it happens. The controller's stream has `project.*` (created,
+opened, updated, closed, deleted), `compute.*`, `template.*` and some `log.warning`; a
+project's stream has `node.*`, `link.*`, `drawing.*`, `snapshot.restored` and `log.*`. Node,
+link and drawing changes come only on a project's stream.
+
+```python
+stream = gns3.notifications(project_id)      # None: the controller's
+async for message in stream:                 # {"action": "node.updated", "event": {...}}
+    if message["action"] == "node.updated":
+        print(message["event"]["name"], message["event"]["status"])
+```
+
+GNS3 pings every 5 s on a quiet stream (left out unless `pings=True`; the latest is
+`stream.last_ping`, the server's CPU, memory and disk use). A connection silent for 30 s
+(`read_timeout`) counts as dropped: the stream connects again after 5 s, doubling up to 60 s.
+Events sent in between are lost; GNS3 keeps no history. A missing project (404) or a failed
+new login ends the loop with the error. Cancel the task that reads, or iterate inside
+`contextlib.aclosing(stream.__aiter__())`, to close the connection at once. On GNS3 3.0.6
+every compute event comes twice. GNS3 means to close a project (`auto_close` on) 5 s after
+its last stream ends; for HTTP streams that wait is cancelled with the stream on 3.0.6, so
+the project stays open.
+
+### Computes
+
+GNS3 lists only the computes added to it; the built-in `local` one is not listed, but
+`"local"` works as a compute_id for the image and VM lists (the default). GNS3 3.0 needs a
+password for a new compute (`create_compute` raises `GNS3UnsupportedError` without one) and
+answers 500 for `get_compute("local")`. Passwords come back as `**********`.
+
+```python
+compute = await gns3.create_compute(
+    {"protocol": "http", "host": "192.0.2.20", "port": 3080, "user": "gns3", "password": "pw"},
+    connect=True,                            # fails now if the host does not answer
+)
+images = await gns3.get_compute_docker_images()          # [{"image": "alpine:3.20"}, ...]
+idlepc = await gns3.get_compute_auto_idlepc("c7200", "c7200-adventerprisek9-mz.124-24.T5.image", 512)
+```
+
+`get_compute_auto_idlepc` makes and deletes a temporary project named `AUTOIDLEPC`, and first
+deletes every project with that name.
 
 ### Errors
 

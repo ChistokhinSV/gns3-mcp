@@ -865,7 +865,8 @@ async def notification(
     ],
     project_id: Annotated[
         str | None,
-        "Project ID for project-level notifications. Omit for controller-level (all events).",
+        "Project ID for project-level notifications (nodes, links, drawings). "
+        "Omit for controller-level (projects, computes, templates).",
     ] = None,
     mode: Annotated[
         str,
@@ -882,6 +883,7 @@ async def notification(
 
     GNS3 streams real-time events: node state changes, link updates, log messages, etc.
     This tool subscribes to the stream in background and buffers events for on-demand reading.
+    A dropped or silent connection is reopened by itself; events GNS3 sent meanwhile are lost.
 
     Actions:
         - subscribe: Start listening to notification stream (controller or project-level)
@@ -890,12 +892,15 @@ async def notification(
         - status: Check subscription status and buffer stats
 
     Event types (action field):
-        Controller: compute.*, project.*, template.*, log.error, log.warning, log.info, ping
+        Controller: project.created/opened/updated/closed/deleted, compute.*, template.*,
+                    log.warning
         Project: node.created/updated/deleted, link.created/updated/deleted,
-                 drawing.created/updated/deleted, snapshot.restored, ping
+                 drawing.created/updated/deleted, snapshot.restored, log.*
+        Node, link and drawing events come only on a project stream. GNS3's pings are not
+        buffered: status shows the latest one as server_usage (cpu/memory/disk %).
 
     Examples:
-        # Subscribe to all events
+        # Subscribe to controller events (projects, computes, templates)
         >>> notification(action="subscribe")
 
         # Subscribe to specific project events
@@ -918,16 +923,12 @@ async def notification(
 
     if action == "subscribe":
         gns3 = app.gns3
-        if not gns3.is_connected or not gns3.token:
+        if not gns3.is_connected:
             return json.dumps(
                 {"error": "GNS3 not connected. Use gns3_connection(action='retry') first."},
                 indent=2,
             )
-        result = await notif.subscribe(
-            base_url=gns3.base_url,
-            token=gns3.token,
-            project_id=project_id,
-        )
+        result = await notif.subscribe(gns3, project_id=project_id)
         return json.dumps({"result": result, **notif.status()}, indent=2)
 
     elif action == "read":

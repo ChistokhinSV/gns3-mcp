@@ -29,6 +29,8 @@ FEATURES: dict[str, tuple[int, int]] = {
     # Blank Qemu images in vpc, vdi or raw format (POST /images/qemu); 3.0 lists only images
     # with a qcow or vmdk header: it creates the file, answers 500 and leaves it unlisted
     "qemu_image_formats": (3, 1),
+    # A compute without a password (POST /computes); 3.0 answers 500 and stores nothing
+    "compute_without_password": (3, 1),
 }
 
 _VERSION_RE = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?(.*?)\s*$")

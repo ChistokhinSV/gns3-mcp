@@ -139,7 +139,7 @@ notification(action="subscribe", project_id="<id>")          # omit project_id f
 notification(action="read", filter_action="node.updated")    # modes: diff (default), all, last + limit
 ```
 
-Project events: `node.*`, `link.*`, `drawing.*`, `snapshot.restored`, `ping`. Controller events: `compute.*`, `project.*`, `template.*`, `log.error|warning|info`, `ping` (CPU/memory). One subscription at a time; buffer keeps 5000 events.
+Project events: `node.*`, `link.*`, `drawing.*`, `snapshot.restored`, `log.*`. Controller events: `project.*` (created/opened/updated/closed/deleted), `compute.*`, `template.*`, `log.warning`; node and link changes come only on a project stream. Pings are not buffered: `status` shows the latest as `server_usage` (CPU/memory/disk %). A dropped connection reopens by itself (`reconnects`); events sent meanwhile are lost. One subscription at a time (unsubscribe to change scope); buffer keeps 5000 events.
 
 ## Resources (`query_resource`)
 

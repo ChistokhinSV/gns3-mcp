@@ -5,6 +5,22 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.4] - 2026-12-09 - Notification Stream That Recovers
+
+### Changed
+- **`notification` runs on the gns3v3 stream** (GM-116, part 2): it logs in again when the
+  token expires (was: stopped for good on 401), notices a dead connection after 30 s without
+  data (was: waited forever) and reconnects by itself (`status` shows `reconnects`). A missing
+  project fails the subscribe at once.
+- GNS3's 5 s pings are no longer buffered (they filled the buffer on a quiet lab): `status`
+  shows the latest as `server_usage` (CPU, memory, disk %).
+- The tool and server texts list the events each stream really carries: the controller
+  stream has `project.*`, `compute.*`, `template.*`, `log.warning`; node, link and drawing
+  events come only on a project stream.
+- gns3v3 0.7.0, root floor `gns3v3>=0.7.0`: computes (get, create, update, delete, connect,
+  Docker images, VirtualBox and VMware VMs, auto idle-PC) and `gns3v3.notifications`. No new
+  MCP actions for computes yet.
+
 ## [0.63.3] - 2026-12-09 - Disk Image Formats GNS3 Can Make
 
 ### Fixed
