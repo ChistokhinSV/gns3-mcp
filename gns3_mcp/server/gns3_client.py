@@ -123,6 +123,15 @@ class GNS3Client(AsyncGNS3Client, IGns3Client):
             reason = self.connection_error or self._extract_error(e)
             raise RuntimeError(f"GNS3 server unavailable: {reason} ({self.base_url})") from e
 
+    async def access_token(self) -> str:
+        """The GNS3 access token (logs in first if needed); sent to the SSH proxy (GM-136)"""
+        return await self._ensure_token()
+
+    async def renew_access_token(self, rejected: str) -> str | None:
+        """A new token after `rejected` was refused (expired), unless another call renewed it"""
+        await self._relogin(rejected)
+        return self.token
+
     def _extract_error(self, exception: Exception) -> str:
         """GNS3's error message from an exception, else str(exception)"""
         detail = getattr(exception, "detail", None)

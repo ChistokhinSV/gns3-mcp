@@ -8,9 +8,11 @@ Provides REST API for SSH automation using Netmiko with dual storage:
 Port: 8022 (SSH-like mnemonic)
 """
 
-__version__ = "0.5.12"
+__version__ = "0.6.0"
 
+import asyncio
 import base64
+import html
 import logging
 import os
 import subprocess
@@ -19,11 +21,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qs, unquote
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, HTMLResponse
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, Response
 
 from .models import (
     BridgeInfo,
@@ -56,6 +59,7 @@ from .models import (
     WidgetRequest,
     WidgetResponse,
 )
+from .auth import SESSION_SECONDS, AccessControl, Verdict, safe_next
 from .session_manager import SSHSessionManager
 from .docker_discovery import DockerProxyDiscovery
 from .widget_manager import WidgetManager
@@ -79,6 +83,9 @@ session_manager: Optional[SSHSessionManager] = None
 proxy_discovery: Optional[DockerProxyDiscovery] = None
 widget_manager: Optional[WidgetManager] = None
 
+# v0.6.0 (GM-136): who may call the proxy; see server/auth.py
+access = AccessControl()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -86,6 +93,11 @@ async def lifespan(app: FastAPI):
     global session_manager, proxy_discovery, widget_manager
 
     logger.info("SSH Proxy Service starting...")
+    logger.info(
+        f"Access: GNS3 login checked at {access.gns3_host}:{access.gns3_port} "
+        f"({'superadmins only' if access.require_superadmin else 'any active GNS3 user'}), "
+        f"API key fallback {'on' if access.api_key_enabled else 'off'}"
+    )
     session_manager = SSHSessionManager()
 
     # Initialize proxy discovery (requires Docker socket and GNS3 credentials)
@@ -149,14 +161,137 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add CORS middleware to allow internal proxies to check main proxy availability
+# Add CORS middleware to allow internal proxies to check main proxy availability.
+# Without credentials (v0.6.0): with them, Starlette echoes any Origin back and other
+# pages on the GNS3 host could read API answers with the browser login cookie.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Allow all origins (internal proxies on various ports)
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["GET"],  # Only need GET for /version check
     allow_headers=["*"],
 )
+
+
+# ============================================================================
+# Access control (v0.6.0, GM-136)
+# ============================================================================
+
+def _denied(request: Request, verdict: Verdict) -> Response:
+    """401/403/503 answer; a browser asking for a page goes to the login page instead"""
+    wants_page = request.method == "GET" and "text/html" in request.headers.get("accept", "")
+    if verdict.status == 401 and wants_page:
+        return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
+    headers = {"WWW-Authenticate": "Bearer"} if verdict.status == 401 else None
+    return JSONResponse({"detail": verdict.reason}, status_code=verdict.status, headers=headers)
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Every FastAPI path except the public ones needs a GNS3 login, the key or a session"""
+    if request.url.path == "/_auth":  # nginx subrequest, checks the original path itself
+        return await call_next(request)
+    verdict = await access.check(request.url.path, request.headers, request.cookies)
+    if not verdict.allowed:
+        logger.info(f"[AUTH] {verdict.status} {request.method} {request.url.path}")
+        return _denied(request, verdict)
+    request.state.user = verdict.user
+    return await call_next(request)
+
+
+@app.get("/whoami")
+async def whoami(request: Request):
+    """Who the proxy took the caller for (gns3-mcp shows it in proxies:///status)"""
+    return {"user": getattr(request.state, "user", ""), "version": app.version}
+
+
+@app.get("/_auth", include_in_schema=False)
+async def nginx_auth(request: Request):
+    """nginx auth_request for what nginx serves itself (static UI, /http-proxy/ devices)
+
+    nginx passes the original path in X-Original-URI and the caller's headers and
+    cookies; 204 lets the request through, 401/403 stop it.
+    """
+    path = request.headers.get("x-original-uri", "/").split("?", 1)[0] or "/"
+    verdict = await access.check(path, request.headers, request.cookies)
+    if verdict.allowed:
+        return Response(status_code=204)
+    return Response(status_code=403 if verdict.status == 403 else 401)
+
+
+def _login_page(target: str, error: str = "") -> str:
+    error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>GNS3 SSH Proxy - login</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body {{ font-family: system-ui, sans-serif; background: #1e1e2e; color: #ddd; display: flex;
+       justify-content: center; align-items: center; height: 100vh; margin: 0; }}
+form {{ background: #2a2a3c; padding: 2rem; border-radius: 8px; width: 20rem; }}
+h1 {{ font-size: 1.2rem; margin-top: 0; }}
+label {{ display: block; margin: .8rem 0 .3rem; font-size: .9rem; }}
+input {{ width: 100%; box-sizing: border-box; padding: .5rem; border-radius: 4px;
+         border: 1px solid #555; background: #1e1e2e; color: #ddd; }}
+button {{ margin-top: 1.2rem; width: 100%; padding: .6rem; border: 0; border-radius: 4px;
+          background: #4a7dff; color: #fff; cursor: pointer; }}
+.error {{ color: #ff7b7b; font-size: .9rem; }}
+.hint {{ font-size: .8rem; color: #999; }}
+</style></head>
+<body><form method="post" action="/login">
+<h1>GNS3 SSH Proxy</h1>
+{error_html}
+<input type="hidden" name="next" value="{html.escape(target, quote=True)}">
+<label for="username">GNS3 user</label>
+<input id="username" name="username" autocomplete="username" autofocus>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password">
+<button type="submit">Log in</button>
+<p class="hint">Uses your GNS3 login (superadmin). Leave the user empty to enter the
+proxy's API key instead.</p>
+</form></body></html>"""
+
+
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+async def login_page(request: Request):
+    # nginx sends the original URI unencoded (`next=/http-proxy/10.1.1.1:80/a?b=1`),
+    # so everything after "next=" is the target, '?' and '&' included.
+    query = request.url.query
+    target = query[len("next="):] if query.startswith("next=") else "/"
+    if target.upper().startswith("%2F"):
+        target = unquote(target)
+    return HTMLResponse(_login_page(safe_next(target)))
+
+
+@app.post("/login", include_in_schema=False)
+async def login_submit(request: Request):
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    username = form.get("username", [""])[0].strip()
+    password = form.get("password", [""])[0]
+    target = safe_next(form.get("next", ["/"])[0])
+    verdict = await access.login(username, password)
+    if not verdict.allowed:
+        logger.info(f"[AUTH] browser login refused ({verdict.status})")
+        await asyncio.sleep(1)  # slows down password guessing
+        return HTMLResponse(_login_page(target, verdict.reason), status_code=verdict.status)
+    logger.info(f"[AUTH] browser login: {verdict.user}")
+    response = RedirectResponse(target, status_code=303)
+    response.set_cookie(
+        access.cookie_name,
+        access.open_session(verdict.user),
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.get("/logout", include_in_schema=False)
+async def logout(request: Request):
+    access.close_session(request.cookies.get(access.cookie_name))
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(access.cookie_name, path="/")
+    return response
 
 
 # ============================================================================
@@ -168,12 +303,13 @@ async def health_check():
     """
     Health check endpoint
 
-    Returns service health status, name, and version.
+    Returns service health status, name, version and how callers are checked (v0.6.0).
     """
     return {
         "status": "healthy",
         "service": "gns3-ssh-proxy",
-        "version": app.version
+        "version": app.version,
+        "auth": access.summary(),
     }
 
 
@@ -826,7 +962,27 @@ async def local_execute(request: LocalExecuteRequest):
 # TFTP Management (v0.3.0)
 # ============================================================================
 
-TFTP_ROOT = Path("/opt/gns3-ssh-proxy/tftp")
+TFTP_ROOT = Path(os.getenv("TFTP_ROOT", "/opt/gns3-ssh-proxy/tftp"))
+
+
+def _tftp_path(filename: str) -> Path:
+    """The file `filename` names inside TFTP_ROOT; anything outside it is refused (v0.6.0)
+
+    Before 0.6.0 an absolute name or `..` reached any file of the container,
+    including the mounted /opt/gns3-ssh-proxy of the GNS3 host.
+    """
+    if "\x00" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    name = Path(filename)
+    root = TFTP_ROOT.resolve()
+    path = (root / name).resolve()  # follows symlinks: a link out of the folder is refused too
+    if name.is_absolute() or ".." in name.parts or path == root or not path.is_relative_to(root):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Filename must be a path inside the TFTP folder, without .. or a leading /: {filename}",
+        )
+    return path
+
 
 @app.post("/tftp", response_model=TFTPResponse)
 async def tftp_management(request: TFTPRequest):
@@ -894,7 +1050,7 @@ async def tftp_management(request: TFTPRequest):
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"Invalid base64 content: {e}")
 
-            file_path = TFTP_ROOT / request.filename
+            file_path = _tftp_path(request.filename)
             file_path.write_bytes(file_data)
 
             return TFTPResponse(
@@ -907,7 +1063,7 @@ async def tftp_management(request: TFTPRequest):
             if not request.filename:
                 raise HTTPException(status_code=400, detail="filename required for download")
 
-            file_path = TFTP_ROOT / request.filename
+            file_path = _tftp_path(request.filename)
             if not file_path.exists():
                 raise HTTPException(status_code=404, detail=f"File not found: {request.filename}")
 
@@ -926,7 +1082,7 @@ async def tftp_management(request: TFTPRequest):
             if not request.filename:
                 raise HTTPException(status_code=400, detail="filename required for delete")
 
-            file_path = TFTP_ROOT / request.filename
+            file_path = _tftp_path(request.filename)
             if not file_path.exists():
                 raise HTTPException(status_code=404, detail=f"File not found: {request.filename}")
 
@@ -1655,6 +1811,15 @@ WIDGETS_HTML = """<!DOCTYPE html>
     <div id="status" class="status"></div>
     <div class="footer">GNS3 SSH Proxy <span id="version" class="footer-version">...</span></div>
     <script>
+        // v0.6.0: browser login expired -> login page, then back here
+        const _fetch = window.fetch.bind(window);
+        window.fetch = async (...args) => {
+            const resp = await _fetch(...args);
+            if (resp.status === 401) {
+                window.location.href = `/login?next=${window.location.pathname}`;
+            }
+            return resp;
+        };
         const API_BASE = '';
         let currentProject = null;
         let topology = null;

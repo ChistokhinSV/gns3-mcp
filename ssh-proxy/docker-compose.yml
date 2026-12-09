@@ -21,6 +21,10 @@ services:
       - CONTROLLER_PORT=${CONTROLLER_PORT:-80}
       - CONTROLLER_USERNAME=${CONTROLLER_USERNAME:-admin}
       - CONTROLLER_PASSWORD=${CONTROLLER_PASSWORD:-}  # Set in .env file
+      # Access control (v0.6.0): callers need a GNS3 login (checked with the
+      # controller above), else this key as X-API-Key. Superadmins only by default.
+      - PROXY_API_KEY=${PROXY_API_KEY:-}
+      - PROXY_REQUIRE_SUPERADMIN=${PROXY_REQUIRE_SUPERADMIN:-true}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8022/health"]
       interval: 30s

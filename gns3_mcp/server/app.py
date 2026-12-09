@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Dict
 
+import proxy_http
 from console_manager import ConsoleManager
 from di_container import Dependencies
 from fastmcp import FastMCP
@@ -234,6 +235,9 @@ async def app_lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
         cleanup_task=cleanup_task,
     )
     # current_project_id will be set by background auth task (property defaults to None)
+
+    # v0.65.0 (GM-136): SSH proxy calls carry this client's GNS3 login
+    proxy_http.bind_gns3(lambda: context.gns3)
 
     # Register AppContext itself in DI container
     dependencies.register_instance(IAppContext, context)

@@ -12,6 +12,7 @@ import os
 from typing import TYPE_CHECKING, Literal
 
 import httpx
+from proxy_http import proxy_client
 
 if TYPE_CHECKING:
     from interfaces import IAppContext
@@ -54,7 +55,7 @@ async def tftp_impl(
             request_data["content"] = content_b64
 
         # Make request to SSH proxy
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with proxy_client(timeout=30.0) as client:
             response = await client.post(f"{SSH_PROXY_URL}/tftp", json=request_data)
             response.raise_for_status()
             return json.dumps(response.json(), indent=2)

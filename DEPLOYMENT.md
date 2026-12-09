@@ -9,6 +9,10 @@ Deployment instructions for GNS3 SSH Proxy service.
 - SSH access to GNS3 host(s)
 - GNS3 server running on target host
 
+## Access control (proxy 0.6.0+)
+
+The proxy refuses callers without a GNS3 login. Set `CONTROLLER_HOST` / `CONTROLLER_PORT` to the GNS3 server (`localhost` / `80` on the GNS3 host itself); gns3-mcp sends its GNS3 token, and that GNS3 user must be a superadmin. A proxy that cannot reach GNS3 needs `PROXY_API_KEY`, and gns3-mcp the same value as `GNS3_PROXY_API_KEY`. Details: [ssh-proxy/README.md](ssh-proxy/README.md#access-control-v060).
+
 ## Build & Deploy Workflow
 
 ### 1. Build Docker Image

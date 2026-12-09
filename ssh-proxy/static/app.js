@@ -41,6 +41,12 @@ async function apiCall(endpoint, options = {}) {
             ...options,
         });
 
+        // v0.6.0: browser login expired -> login page, then back here
+        if (response.status === 401) {
+            window.location.href = `/login?next=${window.location.pathname}`;
+            throw new Error('Login required');
+        }
+
         if (!response.ok) {
             const error = await response.json();
             throw new Error(error.detail || `HTTP ${response.status}`);

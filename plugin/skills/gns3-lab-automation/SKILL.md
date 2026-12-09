@@ -212,6 +212,7 @@ ssh(operations=[{"type": "command", "node_name": "@", "command": "ping -c 2 10.1
 ```
 
 - `host` is the device's lab IP, not the proxy. `proxy` (default `host`) picks a lab proxy for isolated networks: see `query_resource("proxies://")`.
+- SSH proxy 0.6.0+ takes the server's GNS3 login (a GNS3 superadmin) or `GNS3_PROXY_API_KEY`; a refusal (401/403) is explained in `query_resource("proxies:///status")` -> `login`.
 - Session options: `force` (fresh session), `session_timeout`, `persist`; command options: `expect_string`, `read_timeout`, `wait_timeout`.
 - Sessions expire after 30 min idle and are recreated automatically; after a lab restart use `force: True`.
 - Netmiko `device_type` values for common images: `references/devices.md`.

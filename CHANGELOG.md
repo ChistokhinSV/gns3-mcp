@@ -5,6 +5,31 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.65.0] - 2026-12-09 - SSH Proxy Login (SSH Proxy 0.6.0)
+
+### Security
+- **SSH proxy 0.6.0 refuses callers without a login** (GM-136). It runs shell commands, reads
+  and writes files and reaches every lab device, and answered anyone on the network. Any one
+  credential is enough: a GNS3 access token (`Authorization: Bearer`), which the proxy checks
+  with GNS3 (`CONTROLLER_HOST`/`CONTROLLER_PORT`; active superadmins only unless
+  `PROXY_REQUIRE_SUPERADMIN=false`); `X-API-Key` = `PROXY_API_KEY` for proxies that cannot
+  reach GNS3; or a browser login (`/login`: GNS3 username and password, or empty username and
+  the key; HttpOnly cookie, 12 h), which opens only the web UI, `/widgets` and
+  `/http-proxy/`. Nothing configured = everything refused. Open: `/health` (shows the access
+  setup, never the key), `/version`, `/login`, `/logout`. nginx checks its own paths with
+  `auth_request`; devices behind `/http-proxy/` never get the proxy cookie, a Bearer token or
+  `X-API-Key`. CORS no longer sends cookies. New `GET /whoami`
+- **TFTP file names stay inside the TFTP root**: absolute paths, `..` and symlinks that lead
+  out are refused (were followed)
+
+### Added
+- **gns3-mcp sends its GNS3 login to the SSH proxy**: every proxy call (ssh, tftp,
+  http_client, node_file, proxy resources) goes through `proxy_http.proxy_client`, which adds
+  the server's GNS3 token for the GNS3 host and the `SSH_PROXY_URL` host only (no other host
+  gets it) and, after a 401, logs in to GNS3 once and resends. `GNS3_PROXY_API_KEY` is sent as
+  `X-API-Key` when set. `proxies:///status` shows `auth` and `login` ("accepted as <user>" or
+  the proxy's reason). Works with older proxies (they ignore the headers)
+
 ## [0.64.2] - 2026-12-09 - gns3v3 0.9.0: Pool Records GNS3 3.0 Leaves Behind
 
 ### Fixed

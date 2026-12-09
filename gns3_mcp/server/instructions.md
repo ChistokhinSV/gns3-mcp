@@ -175,6 +175,7 @@ ssh(operations=[{"type": "command", "node_name": "@", "command": "ping -c 2 10.1
 ```
 
 - `host` is the device's lab IP. `proxy` (default `host`) picks a lab proxy for isolated networks: `query_resource("proxies://")`.
+- SSH proxy 0.6.0+ takes this server's GNS3 login (a GNS3 superadmin) or `GNS3_PROXY_API_KEY`; `query_resource("proxies:///status")` shows `login`.
 - Options: `force: True` for a fresh session (after a lab restart), `session_timeout`; per command `expect_string`, `read_timeout`, `wait_timeout` (long jobs report progress).
 - Sessions expire after 30 min idle and are recreated on the next `configure`.
 

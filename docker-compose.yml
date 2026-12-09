@@ -41,6 +41,10 @@ services:
       - .env
     environment:
       - API_PORT=8022
+      # Proxy 0.6.0+ checks callers' GNS3 logins with this controller; the key is the fallback
+      - CONTROLLER_HOST=${GNS3_HOST}
+      - CONTROLLER_PORT=${GNS3_PORT:-80}
+      - PROXY_API_KEY=${GNS3_PROXY_API_KEY:-}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - MAX_BUFFER_SIZE=${MAX_BUFFER_SIZE:-10485760}
       - TRIM_BUFFER_SIZE=${TRIM_BUFFER_SIZE:-5242880}

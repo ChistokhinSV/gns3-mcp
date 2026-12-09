@@ -10,7 +10,6 @@ import os
 import time
 from typing import TYPE_CHECKING, Any, Dict, List
 
-import httpx
 from error_utils import (
     create_error_response,
     node_not_found_error,
@@ -32,6 +31,7 @@ from gns3v3.nodes import (
     wait_for_node_status,
 )
 from models import ErrorCode, NodeInfo, NodeSummary
+from proxy_http import proxy_client
 
 if TYPE_CHECKING:
     from interfaces import IAppContext, IGns3Client
@@ -899,7 +899,7 @@ async def _cleanup_ssh_sessions_for_node(ssh_proxy_mapping: Dict[str, str], node
     Note:
         Errors are logged but not raised - session cleanup should not block node deletion.
     """
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with proxy_client(timeout=10.0) as client:
         try:
             # Get all registered proxies
             all_proxies = []

@@ -4,6 +4,7 @@ FastAPI service for SSH automation using Netmiko with TFTP server, HTTP reverse 
 
 ## Features
 
+- **Access Control** (v0.6.0+): every call needs a GNS3 login (the token gns3-mcp already has), an API key, or a browser login; see [Access control](#access-control-v060)
 - **Traffic Widgets** (v0.4.0+):
   - Real-time traffic monitoring widgets embedded in GNS3 topology
   - Mini bar charts showing RX/TX rates via GNS3 Drawing API
@@ -15,8 +16,8 @@ FastAPI service for SSH automation using Netmiko with TFTP server, HTTP reverse 
   - Device firmware uploads/downloads, config file serving
   - RESTful API for file management (list, upload, download, delete)
 - **HTTP/HTTPS Reverse Proxy** (v0.3.0+):
-  - Access device web UIs through single port (8023)
-  - URL format: `http://proxy:8023/http-proxy/<device_ip>:<port>/`
+  - Access device web UIs through the API port (8022)
+  - URL format: `http://proxy:8022/http-proxy/<device_ip>:<port>/`
   - Self-signed SSL certificates for HTTPS devices
   - No SSH tunnel needed for external web UI access
   - Dynamic device registration via REST API
@@ -51,7 +52,7 @@ MCP Server (main.py)          SSH Proxy (Multi-Service)    Network Devices
     | HTTP API (port 8022)         | FastAPI + Supervisor        |
     |----------------------------->| - SSH automation (8022)     |
     |                              | - TFTP server (69/udp)      |
-    |                              | - HTTP proxy (8023)         |
+    |                              | - HTTP proxy (8022)         |
     |                              |                             |
     |                              | SSH connections (Netmiko)   |
     |                              |---------------------------->|
@@ -67,9 +68,8 @@ Storage:
   - TFTP: /opt/gns3-ssh-proxy/tftp (shared with devices)
 
 Ports:
-  - 8022/tcp: FastAPI REST API
+  - 8022/tcp: nginx: REST API, web UI, HTTP/HTTPS reverse proxy
   - 69/udp: TFTP server
-  - 8023/tcp: HTTP/HTTPS reverse proxy (nginx)
 ```
 
 ## Quick Start
@@ -78,7 +78,7 @@ Ports:
 
 ```bash
 cd ssh-proxy
-docker build -t chistokhinsv/gns3-ssh-proxy:0.4.1 .
+docker build -t chistokhinsv/gns3-ssh-proxy:0.6.0 .
 ```
 
 ### 2. Deploy with Docker Compose (Recommended)
@@ -102,7 +102,7 @@ docker run -d \
   --network host \
   --restart unless-stopped \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
-  chistokhinsv/gns3-ssh-proxy:0.4.1
+  chistokhinsv/gns3-ssh-proxy:0.6.0
 ```
 
 **Main Proxy (On GNS3 Host, with Discovery + TFTP + HTTP Proxy):**
@@ -113,35 +113,74 @@ docker run -d \
   --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
-  -e GNS3_HOST=localhost \
-  -e GNS3_PORT=80 \
-  -e GNS3_USERNAME=admin \
-  -e GNS3_PASSWORD=yourpassword \
-  chistokhinsv/gns3-ssh-proxy:0.4.1
+  -e CONTROLLER_HOST=localhost \
+  -e CONTROLLER_PORT=80 \
+  -e CONTROLLER_USERNAME=admin \
+  -e CONTROLLER_PASSWORD=yourpassword \
+  chistokhinsv/gns3-ssh-proxy:0.6.0
 
 # Exposed ports:
-#   8022/tcp - FastAPI REST API
+#   8022/tcp - REST API, web UI, HTTP/HTTPS reverse proxy (nginx)
 #   69/udp   - TFTP server
-#   8023/tcp - HTTP/HTTPS reverse proxy (nginx)
 ```
+
+`CONTROLLER_HOST` / `CONTROLLER_PORT` also check callers' GNS3 logins. A proxy that cannot reach GNS3 needs `-e PROXY_API_KEY=<random key>` (see [Access control](#access-control-v060)).
 
 ### 3. Verify
 
 ```bash
-# Check health
+# Check health (open; shows the access setup)
 curl http://localhost:8022/health
 
+# Everything else needs a login (v0.6.0+): a GNS3 token of a superadmin, or the proxy's key
+TOKEN=$(curl -s -X POST http://localhost/v3/access/users/authenticate -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"..."}' | jq -r .access_token)
+AUTH="Authorization: Bearer $TOKEN"   # or AUTH="X-API-Key: $PROXY_API_KEY"
+curl -H "$AUTH" http://localhost:8022/whoami
+
 # Test proxy discovery (main proxy only)
-curl http://localhost:8022/proxy/registry
+curl -H "$AUTH" http://localhost:8022/proxy/registry
 
-# Test TFTP server (v0.3.0+)
-curl -X POST http://localhost:8022/tftp -H "Content-Type: application/json" -d '{"action":"status"}'
+# Test TFTP server
+curl -X POST http://localhost:8022/tftp -H "$AUTH" -H "Content-Type: application/json" -d '{"action":"status"}'
 
-# Test HTTP reverse proxy (v0.3.0+)
-curl http://localhost:8023/http-proxy/10.1.1.1:80/
+# Test HTTP reverse proxy (browsers get the login page first)
+curl -H "$AUTH" http://localhost:8022/http-proxy/10.1.1.1:80/
 ```
 
+## Access control (v0.6.0+)
+
+The proxy runs commands, reads and writes files and reaches every lab device, so it refuses callers without a login. Any one of these is enough:
+
+| Credential | Sent as | Checked by | Accepted on |
+|---|---|---|---|
+| GNS3 access token | `Authorization: Bearer <token>` | GNS3 (`GET /v3/access/users/me` on `CONTROLLER_HOST:CONTROLLER_PORT`, cached 60 s); the user must be active and, by default, a superadmin | every path |
+| Proxy API key | `X-API-Key: <PROXY_API_KEY>` | the proxy | every path |
+| Browser session | HttpOnly cookie `gns3proxy_<id>` from `/login` (GNS3 username + password, or empty username + API key), 12 h | the proxy | web UI (`/`), `/widgets`, `/http-proxy/<host>:<port>/` only |
+
+- gns3-mcp 0.65.0+ sends its own GNS3 token with every proxy call and logs in to GNS3 again once when the proxy answers 401; its `GNS3_PROXY_API_KEY`, if set, goes as `X-API-Key`. `query_resource("proxies:///status")` shows whether the proxy accepts that login.
+- Open without a login: `/health` (shows the access setup, never the key), `/version`, `/login`, `/logout`.
+- Nothing to check with (GNS3 not reachable and no `PROXY_API_KEY`): every call is refused, and the 503 names the missing setting.
+- Answers: 401 = no or wrong credential, 403 = GNS3 user not active or not a superadmin, 503 = GNS3 not reachable. Browsers get the login page instead of a 401.
+- `GET /whoami` says who the proxy took the caller for.
+- Devices behind `/http-proxy/` never see the proxy's cookie, a Bearer token or `X-API-Key`; their own cookies and Basic auth pass through.
+- Lab proxies (containers inside a GNS3 project) often cannot reach GNS3: give them `PROXY_API_KEY`, and gns3-mcp the same value as `GNS3_PROXY_API_KEY`.
+- TFTP file names stay inside the TFTP root: absolute paths, `..` and symlinks that lead out are refused.
+- The main proxy still mounts the Docker socket (proxy discovery) and uses `pid: host` (traffic widgets): anyone with a login has that access too.
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONTROLLER_HOST` / `CONTROLLER_PORT` | `localhost` / `80` | GNS3 server that checks tokens and browser logins |
+| `PROXY_API_KEY` | - | Key accepted as `X-API-Key` and on the login page (empty username) |
+| `PROXY_REQUIRE_SUPERADMIN` | `true` | `false`: any active GNS3 user may use the proxy |
+| `PROXY_ID` | hostname | Part of the browser cookie name (several proxies on one host keep separate logins) |
+
 ## API Endpoints
+
+### Access (v0.6.0+)
+- **GET /login**, **POST /login** - Browser login page (GNS3 username + password, or empty username + API key)
+- **GET /logout** - End the browser session
+- **GET /whoami** - Who the proxy took the caller for (`user`, `version`)
 
 ### SSH Session Management
 - **POST /ssh/configure** - Create/recreate SSH session
@@ -178,7 +217,7 @@ curl http://localhost:8023/http-proxy/10.1.1.1:80/
   - `action: "unregister"` - Remove device from proxy
   - `action: "list"` - List all registered devices
   - `action: "reload"` - Reload nginx configuration
-- **Access device web UIs**: `http://proxy:8023/http-proxy/<device_ip>:<port>/`
+- **Access device web UIs**: `http://proxy:8022/http-proxy/<device_ip>:<port>/`
 
 ### Proxy Discovery (v0.2.0+)
 - **GET /proxy/registry** - Get registry of all discovered lab proxies
@@ -214,6 +253,8 @@ ssh_get_history('R1', limit=10)
 ```
 
 ### Via Direct API
+
+Proxy 0.6.0+: add `-H "Authorization: Bearer $TOKEN"` (GNS3 token) or `-H "X-API-Key: $PROXY_API_KEY"` to every call below.
 
 ```bash
 # Configure session
@@ -333,10 +374,10 @@ curl -X POST http://localhost:8022/http-proxy \
   -d '{"action": "list"}'
 
 # Access device web UI through reverse proxy
-curl http://localhost:8023/http-proxy/10.1.1.1:443/
+curl -H "$AUTH" http://localhost:8022/http-proxy/10.1.1.1:443/
 
-# Or open in browser (replace localhost with GNS3 host IP if accessing remotely)
-# http://192.168.1.20:8023/http-proxy/10.1.1.1:443/
+# Or open in browser (replace localhost with GNS3 host IP if accessing remotely; login page first)
+# http://192.168.1.20:8022/http-proxy/10.1.1.1:443/
 
 # Unregister device
 curl -X POST http://localhost:8022/http-proxy \
@@ -426,6 +467,7 @@ See `.env.example` for configuration options:
 - `MAX_BUFFER_SIZE`: Buffer size limit (default: 10MB)
 - `TRIM_BUFFER_SIZE`: Buffer trim size (default: 5MB)
 - `MAX_HISTORY_JOBS`: Max jobs per session (default: 1000)
+- `CONTROLLER_HOST`, `CONTROLLER_PORT`, `PROXY_API_KEY`, `PROXY_REQUIRE_SUPERADMIN`, `PROXY_ID`: see [Access control](#access-control-v060)
 
 ## Diagnostic Tools (v0.2.1+)
 
@@ -505,7 +547,13 @@ See [DEPLOYMENT.md](../DEPLOYMENT.md) for complete deployment instructions for G
 
 ## Version
 
-Current version: **0.2.2** (Rebuild - SSH Dependencies Verified)
+Current version: **0.6.0** (Access control)
+
+**v0.6.0 Changes:**
+- **BREAKING**: every call except `/health`, `/version`, `/login`, `/logout` needs a login: GNS3 token (`Authorization: Bearer`, superadmins by default), `X-API-Key` (`PROXY_API_KEY`), or a browser login (web UI, widgets, `/http-proxy/` only). gns3-mcp 0.65.0+ sends its GNS3 token
+- **NEW**: login page `/login`, `/logout`, `/whoami`; `/health` shows the access setup
+- **FIXED**: TFTP file names can no longer leave the TFTP root (`..`, absolute paths, symlinks)
+- **SECURITY**: devices behind `/http-proxy/` no longer receive the caller's credentials; CORS no longer sends cookies to other sites
 
 **v0.2.2 Changes:**
 - **NEW**: OpenSSH client (`ssh` command) for direct SSH access from aux console

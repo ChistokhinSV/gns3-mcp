@@ -706,6 +706,8 @@ docker-compose up -d
 | `GNS3_MCP_UPDATE_CHECK` | No | `true` | `false`: `gns3_connection check` does not look up newer releases on PyPI |
 | `GNS3_USE_HTTPS` | No | `false` | Use HTTPS for GNS3 |
 | `GNS3_VERIFY_SSL` | No | `true` | Verify SSL certs |
+| `SSH_PROXY_URL` | No | `http://<GNS3_HOST>:8022` | SSH proxy address |
+| `GNS3_PROXY_API_KEY` | No | - | Sent as `X-API-Key` to SSH proxies that cannot check GNS3 logins (the proxy's `PROXY_API_KEY`). Proxy 0.6.0+ otherwise accepts this server's GNS3 login, which must be a GNS3 superadmin |
 | `GNS3_NODE_CREATE_TIMEOUT` | No | `180` | Seconds `node create` waits for GNS3 (first use of a template with big images is slow) |
 | `GNS3_NODE_CREATE_RECOVERY_WAIT` | No | `60` | Seconds to keep looking for the node after that timeout, then name and place it |
 
@@ -723,6 +725,7 @@ The Docker deployment includes two containers:
 2. **gns3-ssh-proxy** - SSH gateway (port 8022)
    - Enables SSH access to lab devices
    - Host network mode (required for isolated lab networks)
+   - 0.6.0+: accepts only callers with a GNS3 superadmin login (gns3-mcp sends its own), the proxy's API key, or a browser login
    - Netmiko-based automation
 
 ### Troubleshooting

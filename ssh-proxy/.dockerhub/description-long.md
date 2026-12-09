@@ -4,6 +4,11 @@ FastAPI-based proxy for SSH automation in GNS3 network labs with TFTP server and
 
 ## 🚀 Features
 
+### Access Control (0.6.0+)
+- **GNS3 Login**: callers send a GNS3 access token (`Authorization: Bearer`), checked with GNS3; superadmins only by default
+- **API Key Fallback**: `X-API-Key` = `PROXY_API_KEY` for proxies that cannot reach GNS3
+- **Browser Login**: `/login` page for the web UI and device web UIs; nothing configured = everything refused
+
 ### SSH Automation
 - **Netmiko Integration**: 200+ device types (Cisco, Juniper, Arista, MikroTik, etc.)
 - **Async Command Execution**: Non-blocking operations with job tracking
@@ -50,10 +55,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy
     environment:
-      - GNS3_HOST=192.168.1.20
-      - GNS3_PORT=80
-      - GNS3_USER=admin
-      - GNS3_PASSWORD=your_password
+      - CONTROLLER_HOST=localhost          # GNS3 server: checks callers' logins
+      - CONTROLLER_PORT=80
+      - CONTROLLER_USERNAME=admin
+      - CONTROLLER_PASSWORD=your_password
+      # - PROXY_API_KEY=<random key>     # only if the proxy cannot reach GNS3
 ```
 
 ### Docker Run
@@ -65,10 +71,10 @@ docker run -d \
   --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
-  -e GNS3_HOST=192.168.1.20 \
-  -e GNS3_PORT=80 \
-  -e GNS3_USER=admin \
-  -e GNS3_PASSWORD=your_password \
+  -e CONTROLLER_HOST=localhost \
+  -e CONTROLLER_PORT=80 \
+  -e CONTROLLER_USERNAME=admin \
+  -e CONTROLLER_PASSWORD=your_password \
   chistokhinsv/gns3-ssh-proxy:{VERSION}
 ```
 
@@ -99,8 +105,10 @@ docker run -d \
 - `GET /ssh/history/{node_name}` - Command history
 - `GET /proxy/registry` - Discover lab proxies
 
-### Health & Discovery
-- `GET /health` - Health check endpoint
+### Health, Access & Discovery
+- `GET /health` - Health check endpoint (open; shows the access setup)
+- `GET /whoami` - Who the proxy took the caller for
+- `GET|POST /login`, `GET /logout` - Browser login
 - `GET /version` - Service version
 - `GET /proxy/registry` - Multi-proxy discovery
 
@@ -109,8 +117,11 @@ docker run -d \
 ```python
 import httpx
 
+# Proxy 0.6.0+: a GNS3 access token (superadmin) or the proxy's API key
+auth = {"Authorization": f"Bearer {gns3_token}"}  # or {"X-API-Key": proxy_api_key}
+
 # Configure SSH session
-response = httpx.post("http://192.168.1.20:8022/ssh/configure", json={
+response = httpx.post("http://192.168.1.20:8022/ssh/configure", headers=auth, json={
     "node_name": "Router1",
     "device_dict": {
         "device_type": "cisco_ios",
@@ -121,18 +132,20 @@ response = httpx.post("http://192.168.1.20:8022/ssh/configure", json={
 })
 
 # Execute command
-response = httpx.post("http://192.168.1.20:8022/ssh/send_command", json={
+response = httpx.post("http://192.168.1.20:8022/ssh/send_command", headers=auth, json={
     "node_name": "Router1",
     "command": "show version"
 })
 print(response.json()["output"])
 
 # Access device web UI through reverse proxy
-ui_response = httpx.get("http://192.168.1.20:8022/http-proxy/10.1.0.1:80/")
+ui_response = httpx.get("http://192.168.1.20:8022/http-proxy/10.1.0.1:80/", headers=auth)
 ```
 
 ## 🔐 Security Notes
 
+- Every call needs a GNS3 login, the API key or a browser login (0.6.0+); devices behind the reverse proxy never see them
+- The main proxy mounts the Docker socket and uses `pid: host`: a login grants that access too
 - SSH credentials stored in session memory only
 - No persistent credential storage
 - Self-signed certs for HTTPS proxy (lab use)
@@ -170,12 +183,16 @@ curl http://localhost:8022/health
 # Version check
 curl http://localhost:8022/version
 
+# Everything else needs a login (0.6.0+)
+AUTH="X-API-Key: $PROXY_API_KEY"   # or "Authorization: Bearer <GNS3 token>"
+curl -H "$AUTH" http://localhost:8022/whoami
+
 # TFTP file list
-curl -X POST http://localhost:8022/tftp -H "Content-Type: application/json" \
+curl -X POST http://localhost:8022/tftp -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"action": "list"}'
 
 # HTTP reverse proxy device list
-curl -X POST http://localhost:8022/http-proxy -H "Content-Type: application/json" \
+curl -X POST http://localhost:8022/http-proxy -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"action": "list"}'
 ```
 
