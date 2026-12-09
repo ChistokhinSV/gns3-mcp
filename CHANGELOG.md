@@ -5,6 +5,21 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.64.1] - 2026-12-09 - gns3v3 0.8.0: Access Control, Appliances, Symbols
+
+### Changed
+- **gns3v3 0.8.0** (GM-117, library only: no new MCP actions). Users, groups, roles,
+  privileges, ACL entries and resource pools; appliances (list, install, add a version);
+  symbols (list, upload, dimensions); controller (version check, statistics, IOU license,
+  reload, shutdown); lookups `find_user`/`find_group`/`find_role`/`find_privilege`/
+  `find_pool`/`find_appliance`. New module `gns3v3.access` works around what GNS3 3.0.6
+  refuses or leaves behind: ACEs without their user/group id (500), the `/users/<id>` paths
+  `/access/acl/endpoints` lists but ACE create refuses, ACEs left after their user, group,
+  role or pool is deleted, a user update with its own username or email (400), removing a
+  non-member or an unassigned privilege (500), a project removed from one pool leaving all
+  of them; `set_group_members`, `set_role_privileges`, `set_pool_resources` for "exactly
+  these". Root floor `gns3v3>=0.8.0`
+
 ## [0.64.0] - 2026-12-09 - Link Filters, Captures, Computes and Project-Wide Node Actions
 
 ### Added

@@ -8,7 +8,8 @@ gns3v3.drawings (SVG shapes and text, drawings by name), gns3v3.images (which te
 an image, what prune deletes), gns3v3.projects, gns3v3.transfer (streamed uploads and
 downloads with progress), gns3v3.capture (a link's live packet capture saved to a file,
 whole packets only), gns3v3.notifications (the controller's or a project's event stream,
-reconnecting).
+reconnecting), gns3v3.access (users, groups, roles, ACL entries and resource pools: checks
+and work-arounds for GNS3 3.0).
 """
 
 from .capture import SavedCapture
@@ -33,7 +34,7 @@ from .projects import DeleteFailureHint
 from .sync import GNS3Client
 from .version import FEATURES, ServerVersion
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = [
     "FEATURES",

@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.8.0
+
+Users, groups, roles, ACL entries, resource pools, appliances, symbols and controller routes
+(GM-117). Tested against GNS3 3.0.6.
+
+- Users: `get_users`, `get_user`, `create_user`, `update_user`, `delete_user`,
+  `get_user_groups`, `get_current_user`, `update_current_user`. Groups: `get_groups`,
+  `get_group`, `create_group`, `update_group`, `delete_group`, `get_group_members`,
+  `add_group_member`, `remove_group_member`. Roles: `get_roles`, `get_role`, `create_role`,
+  `update_role`, `delete_role`, `get_role_privileges`, `add_role_privilege`,
+  `remove_role_privilege`, `get_privileges`. ACL: `get_acl`, `get_ace`, `create_ace`,
+  `update_ace`, `delete_ace`, `get_acl_endpoints`. Pools: `get_pools`, `get_pool`,
+  `create_pool`, `update_pool`, `delete_pool`, `get_pool_resources`, `add_pool_resource`,
+  `remove_pool_resource`
+- Appliances: `get_appliances(update=, symbol_theme=)`, `get_appliance`,
+  `add_appliance_version`, `install_appliance(appliance_id, version)` (returns the template
+  it made). Symbols: `get_symbols`, `get_default_symbols`, `get_symbol_dimensions`,
+  `upload_symbol(name, data, overwrite=False)`. Controller: `check_version`,
+  `get_statistics`, `get_iou_license`, `update_iou_license`, `reload_controller`,
+  `shutdown_controller`
+- Lookups (`gns3v3.find` and the client): `find_user` (by username), `find_group`,
+  `find_role`, `find_privilege`, `find_pool`, `find_appliance`; `named`/`find_named` take
+  `key=` for the name field
+- `gns3v3.access`: `check_ace`, `acl_path`, `ace_update`, `ace_matches`, `find_aces`,
+  `delete_aces_on`, `user_changes`, `membership_changes`, `resolve_privileges`,
+  `set_group_members`, `set_role_privileges` (names or ids), `set_pool_resources`,
+  `remove_pool_resource`; `set_*` return `{"added": [...], "removed": [...]}`
+- GNS3 3.0.6 facts and what the client does about them: an ACE without the id its
+  `ace_type` needs answers 500 "Database error" (refused first); `/access/acl/endpoints`
+  lists `/users/<id>`, `/groups/<id>`, `/roles/<id>` but ACE create refuses them and access
+  checks use `/access/users/<id>` (mapped); identical ACEs are stored twice; ACE update
+  needs the whole entry and does not check the path (merged from the current entry);
+  deleting a user, group, role or pool leaves the ACEs on its path (deleted too); a user
+  update with its own username or email answers 400 (left out); removing a non-member or a
+  privilege the role lacks answers 500 (checked first, `GNS3Error`); removing a project from
+  one pool takes it out of all pools (put back into the others); a deleted project stays in
+  its pools; built-in roles' privileges can be changed; `install_appliance` answers 204
+  without the template; a version added with `add_appliance_version` is dropped by the next
+  `get_appliances`; `upload_symbol` would replace a symbol silently (refused unless
+  `overwrite=True`); `get_symbol_dimensions` answers 60 x 60 for an unknown symbol
+- FakeGNS3 (tests): only `GET /v3/version` is built in, so `POST /v3/version` can be routed
+
 ## 0.7.0
 
 Computes and the notification streams (GM-116, part 2). Tested against GNS3 3.0.6.

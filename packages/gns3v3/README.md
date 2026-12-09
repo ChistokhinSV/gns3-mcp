@@ -1,8 +1,8 @@
 # gns3v3
 
 Python client for the [GNS3](https://www.gns3.com/) v3 REST API: projects, snapshots, nodes,
-links, templates, images, drawings, computes, files and live notifications on a GNS3 3.0 or
-3.1 server.
+links, templates, images, appliances, drawings, symbols, computes, users, groups, roles, ACL
+entries, resource pools, files and live notifications on a GNS3 3.0 or 3.1 server.
 
 - async (`AsyncGNS3Client`, httpx) and blocking (`GNS3Client`) clients with the same methods
 - JWT login on first use, and one new login when the server answers 401 (expired token)
@@ -16,6 +16,8 @@ links, templates, images, drawings, computes, files and live notifications on a 
   packet capture saved to a pcap file
 - the controller's and a project's notification stream as events, reconnecting after a
   dropped or silent connection
+- users, groups, roles, ACL entries and resource pools, with "exactly these members /
+  privileges / projects" helpers and work-arounds for what GNS3 3.0 refuses or leaves behind
 - typed (`py.typed`); one dependency: httpx
 
 It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
@@ -91,8 +93,14 @@ AsyncGNS3Client(
 | Images | `get_images`, `get_image`, `upload_image`, `create_qemu_image`, `delete_image`, `prune_images`, `install_images` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
 | Computes | `get_computes`, `get_compute`, `create_compute`, `update_compute`, `delete_compute`, `connect_compute`, `get_compute_docker_images`, `get_compute_virtualbox_vms`, `get_compute_vmware_vms`, `get_compute_auto_idlepc` |
+| Appliances | `get_appliances`, `get_appliance`, `add_appliance_version`, `install_appliance`, `find_appliance` |
+| Symbols | `get_symbols`, `get_default_symbols`, `get_symbol_dimensions`, `get_symbol_raw`, `upload_symbol` |
+| Users and groups | `get_users`, `get_user`, `create_user`, `update_user`, `delete_user`, `get_user_groups`, `get_current_user`, `update_current_user`, `find_user`; `get_groups`, `get_group`, `create_group`, `update_group`, `delete_group`, `get_group_members`, `add_group_member`, `remove_group_member`, `set_group_members`, `find_group` |
+| Roles | `get_roles`, `get_role`, `create_role`, `update_role`, `delete_role`, `get_role_privileges`, `add_role_privilege`, `remove_role_privilege`, `set_role_privileges`, `get_privileges`, `find_role`, `find_privilege` |
+| ACL | `get_acl`, `get_ace`, `create_ace`, `update_ace`, `delete_ace`, `get_acl_endpoints`, `find_aces` |
+| Resource pools | `get_pools`, `get_pool`, `create_pool`, `update_pool`, `delete_pool`, `get_pool_resources`, `add_pool_resource`, `remove_pool_resource`, `set_pool_resources`, `find_pool` |
 | Notifications | `notifications` (async only; see below) |
-| Server | `get_version`, `server_version`, `supports`, `require`, `login` |
+| Server | `get_version`, `server_version`, `supports`, `require`, `login`, `check_version`, `get_statistics`, `get_iou_license`, `update_iou_license`, `reload_controller`, `shutdown_controller` |
 | Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_compute`, `find_image`, `find_templates_using_image`, `find_unused_images`, `find_link`, `load_topology` (see below) |
 | Files | `upload`, `download` (any endpoint that takes or returns a file; see below) |
 
@@ -184,7 +192,8 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 |---|---|
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
 | `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link`; filters: `check_link_filters`, `normalize_link_filters`, `set_link_filters`; `recreate_link`, `resume_link`, `unisolate_node` (GNS3 3.0 workarounds) |
-| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot`, `find_compute` |
+| `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot`, `find_compute`, `find_user` (by username), `find_group`, `find_role`, `find_privilege`, `find_pool`, `find_appliance` |
+| `gns3v3.access` | `check_ace`, `acl_path`, `ace_update`, `ace_matches`, `find_aces`, `delete_aces_on`, `user_changes`, `membership_changes`, `resolve_privileges`, `set_group_members`, `set_role_privileges`, `set_pool_resources`, `remove_pool_resource` (GNS3 3.0 work-arounds; see below) |
 | `gns3v3.images` | `template_image_refs` (a template's image settings; Docker image names left out), `image_matches` (file name, relative or server path), `templates_using_image`, `unused_images` (what `prune_images` deletes; nodes may still use them), `find_image`, `find_templates_using_image`, `find_unused_images`, `TEMPLATE_IMAGE_FIELDS` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
 | `gns3v3.notifications` | `NotificationStream` (reconnecting, state: `connected`, `error`, `connections`, `last_ping`), `iter_notifications` (one connection), `parse_notification`, `notifications_path`, `NOTIFICATION_READ_TIMEOUT` |
@@ -265,6 +274,71 @@ idlepc = await gns3.get_compute_auto_idlepc("c7200", "c7200-adventerprisek9-mz.1
 
 `get_compute_auto_idlepc` makes and deletes a temporary project named `AUTOIDLEPC`, and first
 deletes every project with that name.
+
+### Users, groups, roles and ACL entries
+
+GNS3 v3 grants access with ACL entries: a user or a group gets a role (a set of privileges
+such as `Project.Audit`) on a path such as `/projects/<project_id>`; an entry also applies
+below its path unless `propagate` is False. A resource pool groups projects so one entry on
+`/pools/<pool_id>` covers them all.
+
+```python
+user = await gns3.create_user({"username": "student1", "password": "at-least-8-chars"})
+group = await gns3.create_group("students")
+await gns3.set_group_members(group["user_group_id"], [user["user_id"]])   # exactly these
+
+role = await gns3.create_role("lab-user", "Use labs, change nothing else")
+await gns3.set_role_privileges(role["role_id"], ["Project.Audit", "Node.Audit", "Node.Console"])
+
+pool = await gns3.create_pool("week-1")
+await gns3.set_pool_resources(pool["resource_pool_id"], [project_id])
+
+if not await gns3.find_aces(path=f"/pools/{pool['resource_pool_id']}", group_id=group["user_group_id"]):
+    await gns3.create_ace({
+        "ace_type": "group", "group_id": group["user_group_id"],
+        "role_id": role["role_id"], "path": f"/pools/{pool['resource_pool_id']}",
+    })
+```
+
+What the client does about GNS3 3.0.6 (`gns3v3.access` has the details):
+
+- `create_ace` refuses an entry without the id its `ace_type` needs (GNS3 answers 500), and
+  maps the `/users/<id>`, `/groups/<id>` and `/roles/<id>` paths that
+  `/access/acl/endpoints` lists to the `/access/...` paths GNS3 accepts;
+  `get_acl_endpoints` returns them mapped. GNS3 stores identical entries twice: look first
+  with `find_aces`
+- `update_ace` sends the whole entry GNS3 wants (the current one with your changes); GNS3
+  does not check the path on update
+- `delete_user`, `delete_group`, `delete_role` and `delete_pool` also delete the ACL entries
+  on the deleted object's path, which GNS3 keeps
+- `update_user` leaves out a username or email equal to the user's own (GNS3 answers 400
+  "already registered" for them)
+- `remove_group_member` and `remove_role_privilege` raise `GNS3Error` for a user who is not a
+  member or a privilege the role does not have (GNS3 answers 500)
+- removing a project from one pool takes it out of every pool in GNS3;
+  `remove_pool_resource` puts it back into the others. Pools hold projects only, and a
+  deleted project stays listed in its pools
+- built-in groups and roles cannot be renamed or deleted (403), but GNS3 lets you change the
+  privileges of built-in roles; the super admin cannot be deleted
+
+### Appliances, symbols and the controller
+
+```python
+appliance = await gns3.find_appliance("Open vSwitch")
+template = await gns3.install_appliance(appliance["appliance_id"])   # the new template
+template = await gns3.install_appliance(vmx_id, version="14.1R4.8")  # needs the images
+
+symbol = await gns3.upload_symbol("my-router.svg", Path("my-router.svg").read_bytes())
+await gns3.check_version("3.0.6")            # GNS3ConflictError if the server runs another
+```
+
+`install_appliance` answers with the template it made (GNS3 answers 204 and nothing else, so
+templates are compared before and after). `add_appliance_version` lasts only until the next
+`get_appliances()`, which re-reads the appliance files. `upload_symbol` refuses a name that
+exists unless `overwrite=True` (GNS3 replaces it without asking); GNS3 3.0 cannot delete
+symbols. `get_symbol_dimensions` answers 60 x 60 for a symbol GNS3 does not have.
+`shutdown_controller` stops the GNS3 server (local servers only) and `reload_controller`
+re-reads its settings and projects on disk.
 
 ### Errors
 

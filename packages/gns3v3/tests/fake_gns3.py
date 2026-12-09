@@ -40,7 +40,7 @@ class FakeGNS3:
             token = f"token-{self.logins}"
             self.valid_tokens.add(token)
             return httpx.Response(200, json={"access_token": token, "token_type": "bearer"})
-        if path == "/v3/version":
+        if path == "/v3/version" and request.method == "GET":
             return httpx.Response(200, json={"version": self.version, "local": False})
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer ") or auth[7:] not in self.valid_tokens:

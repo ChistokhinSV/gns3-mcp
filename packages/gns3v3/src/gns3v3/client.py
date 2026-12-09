@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from . import access as _access
 from . import capture as _capture
 from . import drawings as _drawings
 from . import find as _find
@@ -382,6 +383,49 @@ class AsyncGNS3Client:
             raise GNS3UnsupportedError(
                 feature, str(await self.server_version()), f"{major}.{minor}"
             )
+
+    # ---- controller ---------------------------------------------------------------------
+
+    async def check_version(self, version: str) -> dict[str, Any]:
+        """POST /v3/version - check that the server runs `version` ("3.0.6"); answers
+        {"version": ...}, GNS3ConflictError when it runs another one"""
+        result: dict[str, Any] = await self.call("POST", "/version", json={"version": version})
+        return result
+
+    async def get_statistics(self) -> list[dict[str, Any]]:
+        """GET /v3/statistics - CPU, memory, swap and disk use of each compute, as
+        [{"compute_id", "compute_name", "statistics": {...}}, ...] (computes GNS3 cannot
+        reach are left out)"""
+        result: list[dict[str, Any]] = await self.call("GET", "/statistics")
+        return result
+
+    async def get_iou_license(self) -> dict[str, Any]:
+        """GET /v3/iou_license - {"iourc_content", "license_check"}; the content is a license
+        key: do not log it"""
+        result: dict[str, Any] = await self.call("GET", "/iou_license")
+        return result
+
+    async def update_iou_license(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/iou_license - change iourc_content and/or license_check
+
+        GNS3 wants both fields; the one not in `changes` is sent as it is now.
+        """
+        body = {**await self.get_iou_license(), **changes}
+        result: dict[str, Any] = await self.call("PUT", "/iou_license", json=body)
+        return result
+
+    async def reload_controller(self) -> None:
+        """POST /v3/reload - GNS3 re-reads its settings, closes and forgets projects deleted
+        from disk, and loads projects added on disk"""
+        await self.call("POST", "/reload")
+
+    async def shutdown_controller(self) -> None:
+        """POST /v3/shutdown - close every project and stop the GNS3 server process
+
+        Only a server started as local accepts it (403 "You can only stop a local server"
+        otherwise). Nothing answers afterwards until someone starts GNS3 again.
+        """
+        await self.call("POST", "/shutdown")
 
     # ---- computes -------------------------------------------------------------------------
 
@@ -1405,6 +1449,403 @@ class AsyncGNS3Client:
         response = await self.request("GET", f"/symbols/{_quote(symbol_id)}/raw")
         return response.content
 
+    async def get_symbols(self) -> list[dict[str, Any]]:
+        """GET /v3/symbols - every symbol as {"symbol_id", "filename", "theme", "builtin"};
+        built-in ids start with ":/symbols/", uploaded ones are the file name"""
+        result: list[dict[str, Any]] = await self.call("GET", "/symbols")
+        return result
+
+    async def get_default_symbols(self) -> dict[str, Any]:
+        """GET /v3/symbols/default_symbols - the symbol of each node type, per theme
+        ({"Classic": {...}, "Affinity-square-blue": {...}, ...})"""
+        result: dict[str, Any] = await self.call("GET", "/symbols/default_symbols")
+        return result
+
+    async def get_symbol_dimensions(self, symbol_id: str) -> dict[str, Any]:
+        """GET /v3/symbols/{symbol_id}/dimensions - {"width", "height"} in pixels
+
+        GNS3 3.0.6 answers 60 x 60 for a symbol it does not have, not 404.
+        """
+        result: dict[str, Any] = await self.call("GET", f"/symbols/{_quote(symbol_id)}/dimensions")
+        return result
+
+    async def upload_symbol(
+        self, name: str, data: bytes, *, overwrite: bool = False
+    ) -> dict[str, Any]:
+        """POST /v3/symbols/{name}/raw - add a symbol (SVG or PNG bytes) named `name`
+        ("my-router.svg"); returns its entry from get_symbols()
+
+        GNS3 keeps only the file name and replaces a symbol of that name without asking,
+        so an existing name raises GNS3Error unless overwrite=True. GNS3 3.0 cannot delete
+        symbols (DELETE /symbols/{id} is new in 3.1).
+        """
+        if not name or "/" in name or "\\" in name or name.startswith(":"):
+            raise GNS3Error(f"a symbol name is a file name such as 'my-router.svg', not {name!r}")
+        if not overwrite and any(s.get("symbol_id") == name for s in await self.get_symbols()):
+            raise GNS3Error(
+                f"symbol {name!r} exists and GNS3 would replace it without asking; "
+                "pass overwrite=True to replace it"
+            )
+        await self.call(
+            "POST",
+            f"/symbols/{_quote(name)}/raw",
+            content=data,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        found = [s for s in await self.get_symbols() if s.get("symbol_id") == name]
+        return found[0] if found else {"symbol_id": name, "filename": name, "builtin": False}
+
+    # ---- appliances -----------------------------------------------------------------------
+
+    async def get_appliances(
+        self, *, update: bool = False, symbol_theme: str | None = None
+    ) -> list[dict[str, Any]]:
+        """GET /v3/appliances - the appliance files GNS3 knows (built-in and custom)
+
+        update=True makes GNS3 download the latest appliance files from GitHub first (the
+        server needs internet). symbol_theme picks the symbols ("Classic",
+        "Affinity-square-blue", ...). GNS3 re-reads the files on every list, which drops
+        versions added with add_appliance_version().
+        """
+        params: dict[str, Any] = {}
+        if update:
+            params["update"] = _flag(True)
+        if symbol_theme:
+            params["symbol_theme"] = symbol_theme
+        result: list[dict[str, Any]] = await self.call(
+            "GET",
+            "/appliances",
+            params=params or None,
+            timeout=TRANSFER_TIMEOUT if update else USE_CLIENT_DEFAULT,
+        )
+        return result
+
+    async def get_appliance(self, appliance_id: str) -> dict[str, Any]:
+        """GET /v3/appliances/{id} - one appliance with its images and versions"""
+        result: dict[str, Any] = await self.call("GET", f"/appliances/{_quote(appliance_id)}")
+        return result
+
+    async def add_appliance_version(
+        self, appliance_id: str, version: dict[str, Any]
+    ) -> dict[str, Any]:
+        """POST /v3/appliances/{id}/version - add a version {"name", "images": {...},
+        "idlepc"} to an appliance that has versions; returns the appliance
+
+        GNS3 keeps it in memory only: the next get_appliances() drops it, so install it
+        with install_appliance() first. A name already there answers 409; a version
+        without images 400.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST", f"/appliances/{_quote(appliance_id)}/version", json=version
+        )
+        return result
+
+    async def install_appliance(
+        self, appliance_id: str, version: str | None = None
+    ) -> dict[str, Any] | None:
+        """POST /v3/appliances/{id}/install - make a template from an appliance; returns the
+        new template (GNS3 answers 204 without it, so templates are compared before and
+        after), or None if none appeared
+
+        An appliance with versions needs `version` (400 without it, 404 for an unknown one)
+        and the version's images on the server: 404 "Image '<file>' could not be found in
+        the controller database", or 409 "Could not find '<file>'" for a built-in version.
+        Installing twice makes a second template with the same name.
+        """
+        before = {t["template_id"] for t in await self.get_templates()}
+        await self.call(
+            "POST",
+            f"/appliances/{_quote(appliance_id)}/install",
+            params={"version": version} if version else None,
+        )
+        new = [t for t in await self.get_templates() if t["template_id"] not in before]
+        return new[0] if new else None
+
+    # ---- users ----------------------------------------------------------------------------
+
+    async def get_users(self) -> list[dict[str, Any]]:
+        """GET /v3/access/users - every user (passwords are never shown)"""
+        result: list[dict[str, Any]] = await self.call("GET", "/access/users")
+        return result
+
+    async def get_user(self, user_id: str) -> dict[str, Any]:
+        """GET /v3/access/users/{id}"""
+        result: dict[str, Any] = await self.call("GET", f"/access/users/{_quote(user_id)}")
+        return result
+
+    async def get_current_user(self) -> dict[str, Any]:
+        """GET /v3/access/users/me - the user this client logged in as"""
+        result: dict[str, Any] = await self.call("GET", "/access/users/me")
+        return result
+
+    async def update_current_user(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/access/users/me - change your own password, email or full_name (an email
+        equal to your own is left out: GNS3 would answer 400)"""
+        if changes.get("email") is not None:
+            changes = _access.user_changes(await self.get_current_user(), changes)
+        result: dict[str, Any] = await self.call("PUT", "/access/users/me", json=changes)
+        return result
+
+    async def create_user(self, user: dict[str, Any]) -> dict[str, Any]:
+        """POST /v3/access/users - {"username", "password", "email", "full_name",
+        "is_active"}
+
+        username: 3+ of letters, digits, "_" and "-"; password: 8+ characters (422 otherwise).
+        A username or email in use answers 400.
+        """
+        result: dict[str, Any] = await self.call("POST", "/access/users", json=user)
+        return result
+
+    async def update_user(self, user_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/access/users/{id} - change username, password, email, full_name or
+        is_active; fields not given stay as they are
+
+        A username or email equal to the user's own is left out (GNS3 answers 400 "already
+        registered" for them); with nothing left the user is returned unchanged.
+        """
+        if any(changes.get(key) is not None for key in ("username", "email")):
+            current = await self.get_user(user_id)
+            changes = _access.user_changes(current, changes)
+            if not changes:
+                return current
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/access/users/{_quote(user_id)}", json=changes
+        )
+        return result
+
+    async def delete_user(self, user_id: str) -> None:
+        """DELETE /v3/access/users/{id}, and the ACEs on "/access/users/<id>" that GNS3
+        leaves behind (the user's own ACEs go with it). The super admin answers 403."""
+        await self.call("DELETE", f"/access/users/{_quote(user_id)}")
+        await _access.delete_aces_on(self, f"/access/users/{user_id}")
+
+    async def get_user_groups(self, user_id: str) -> list[dict[str, Any]]:
+        """GET /v3/access/users/{id}/groups - the groups the user is a member of"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/access/users/{_quote(user_id)}/groups"
+        )
+        return result
+
+    # ---- user groups ----------------------------------------------------------------------
+
+    async def get_groups(self) -> list[dict[str, Any]]:
+        """GET /v3/access/groups - every user group (built-in: Administrators, Users)"""
+        result: list[dict[str, Any]] = await self.call("GET", "/access/groups")
+        return result
+
+    async def get_group(self, group_id: str) -> dict[str, Any]:
+        """GET /v3/access/groups/{id}"""
+        result: dict[str, Any] = await self.call("GET", f"/access/groups/{_quote(group_id)}")
+        return result
+
+    async def create_group(self, name: str) -> dict[str, Any]:
+        """POST /v3/access/groups - a group named `name` (3+ of letters, digits, "_", "-";
+        a name in use answers 400)"""
+        result: dict[str, Any] = await self.call("POST", "/access/groups", json={"name": name})
+        return result
+
+    async def update_group(self, group_id: str, name: str) -> dict[str, Any]:
+        """PUT /v3/access/groups/{id} - rename (built-in groups answer 403)"""
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/access/groups/{_quote(group_id)}", json={"name": name}
+        )
+        return result
+
+    async def delete_group(self, group_id: str) -> None:
+        """DELETE /v3/access/groups/{id}, and the ACEs on "/access/groups/<id>" that GNS3
+        leaves behind (the group's own ACEs go with it). Built-in groups answer 403."""
+        await self.call("DELETE", f"/access/groups/{_quote(group_id)}")
+        await _access.delete_aces_on(self, f"/access/groups/{group_id}")
+
+    async def get_group_members(self, group_id: str) -> list[dict[str, Any]]:
+        """GET /v3/access/groups/{id}/members - the users in the group"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/access/groups/{_quote(group_id)}/members"
+        )
+        return result
+
+    async def add_group_member(self, group_id: str, user_id: str) -> None:
+        """PUT /v3/access/groups/{id}/members/{user_id} (a member already answers 400; see
+        gns3v3.access.set_group_members for "exactly these members")"""
+        await self.call("PUT", f"/access/groups/{_quote(group_id)}/members/{_quote(user_id)}")
+
+    async def remove_group_member(self, group_id: str, user_id: str) -> None:
+        """DELETE /v3/access/groups/{id}/members/{user_id}
+
+        GNS3 3.0.6 answers 500 for a user who is not a member, so the members are read
+        first and GNS3Error is raised instead.
+        """
+        members = await self.get_group_members(group_id)
+        if not any(u.get("user_id") == user_id for u in members):
+            raise GNS3Error(f"user {user_id} is not a member of group {group_id}")
+        await self.call("DELETE", f"/access/groups/{_quote(group_id)}/members/{_quote(user_id)}")
+
+    # ---- roles and privileges -------------------------------------------------------------
+
+    async def get_privileges(self) -> list[dict[str, Any]]:
+        """GET /v3/access/privileges - every privilege ("Project.Audit", "Node.Console",
+        ...); 45 on GNS3 3.0.6"""
+        result: list[dict[str, Any]] = await self.call("GET", "/access/privileges")
+        return result
+
+    async def get_roles(self) -> list[dict[str, Any]]:
+        """GET /v3/access/roles - every role with its privileges (built-in: Administrator,
+        User, Auditor, Template manager, User manager, ACL manager, No Access)"""
+        result: list[dict[str, Any]] = await self.call("GET", "/access/roles")
+        return result
+
+    async def get_role(self, role_id: str) -> dict[str, Any]:
+        """GET /v3/access/roles/{id}"""
+        result: dict[str, Any] = await self.call("GET", f"/access/roles/{_quote(role_id)}")
+        return result
+
+    async def create_role(self, name: str, description: str | None = None) -> dict[str, Any]:
+        """POST /v3/access/roles - a role without privileges (a name in use answers 400)"""
+        body: dict[str, Any] = {"name": name}
+        if description is not None:
+            body["description"] = description
+        result: dict[str, Any] = await self.call("POST", "/access/roles", json=body)
+        return result
+
+    async def update_role(self, role_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/access/roles/{id} - change name and/or description (built-in roles
+        answer 403)"""
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/access/roles/{_quote(role_id)}", json=changes
+        )
+        return result
+
+    async def delete_role(self, role_id: str) -> None:
+        """DELETE /v3/access/roles/{id}, and the ACEs on "/access/roles/<id>" that GNS3
+        leaves behind (ACEs granting the role go with it). Built-in roles answer 403."""
+        await self.call("DELETE", f"/access/roles/{_quote(role_id)}")
+        await _access.delete_aces_on(self, f"/access/roles/{role_id}")
+
+    async def get_role_privileges(self, role_id: str) -> list[dict[str, Any]]:
+        """GET /v3/access/roles/{id}/privileges"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/access/roles/{_quote(role_id)}/privileges"
+        )
+        return result
+
+    async def add_role_privilege(self, role_id: str, privilege_id: str) -> None:
+        """PUT /v3/access/roles/{id}/privileges/{privilege_id} (one the role has changes
+        nothing; GNS3 accepts it for built-in roles too; see
+        gns3v3.access.set_role_privileges for names and "exactly these")"""
+        await self.call("PUT", f"/access/roles/{_quote(role_id)}/privileges/{_quote(privilege_id)}")
+
+    async def remove_role_privilege(self, role_id: str, privilege_id: str) -> None:
+        """DELETE /v3/access/roles/{id}/privileges/{privilege_id}
+
+        GNS3 3.0.6 answers 500 for a privilege the role does not have, so the role's
+        privileges are read first and GNS3Error is raised instead.
+        """
+        privileges = await self.get_role_privileges(role_id)
+        if not any(p.get("privilege_id") == privilege_id for p in privileges):
+            raise GNS3Error(f"role {role_id} does not have privilege {privilege_id}")
+        await self.call(
+            "DELETE", f"/access/roles/{_quote(role_id)}/privileges/{_quote(privilege_id)}"
+        )
+
+    # ---- ACL ------------------------------------------------------------------------------
+
+    async def get_acl(self) -> list[dict[str, Any]]:
+        """GET /v3/access/acl - every ACL entry (ACE)"""
+        result: list[dict[str, Any]] = await self.call("GET", "/access/acl")
+        return result
+
+    async def get_ace(self, ace_id: str) -> dict[str, Any]:
+        """GET /v3/access/acl/{id}"""
+        result: dict[str, Any] = await self.call("GET", f"/access/acl/{_quote(ace_id)}")
+        return result
+
+    async def get_acl_endpoints(self) -> list[dict[str, Any]]:
+        """GET /v3/access/acl/endpoints - the paths an ACE can name, as {"endpoint", "name",
+        "endpoint_type"}: "/", "/projects", each project, node, link, user, group, role,
+        image, template and pool
+
+        Users, groups and roles come as "/access/users/<id>" (GNS3 lists "/users/<id>",
+        which it then refuses in an ACE; see gns3v3.access.acl_path).
+        """
+        endpoints: list[dict[str, Any]] = await self.call("GET", "/access/acl/endpoints")
+        return [{**e, "endpoint": _access.acl_path(str(e.get("endpoint", "")))} for e in endpoints]
+
+    async def create_ace(self, ace: dict[str, Any]) -> dict[str, Any]:
+        """POST /v3/access/acl - grant a role to a user or group on a path
+
+        ace: {"ace_type": "user" | "group", "user_id" or "group_id", "role_id", "path",
+        "allowed" (default True), "propagate" (default True)}. Checked first with
+        gns3v3.access.check_ace (GNS3 answers 500 for a missing id); a path GNS3 has no
+        route for answers 400. GNS3 stores the same entry twice: use
+        gns3v3.access.find_aces before creating.
+        """
+        result: dict[str, Any] = await self.call("POST", "/access/acl", json=_access.check_ace(ace))
+        return result
+
+    async def update_ace(self, ace_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """PUT /v3/access/acl/{id} - change some fields of an entry
+
+        GNS3 wants the whole entry, so the current one is read and `changes` applied. GNS3
+        does not check the path here: an unknown path is stored and matches nothing.
+        """
+        body = _access.ace_update(await self.get_ace(ace_id), changes)
+        result: dict[str, Any] = await self.call("PUT", f"/access/acl/{_quote(ace_id)}", json=body)
+        return result
+
+    async def delete_ace(self, ace_id: str) -> None:
+        """DELETE /v3/access/acl/{id}"""
+        await self.call("DELETE", f"/access/acl/{_quote(ace_id)}")
+
+    # ---- resource pools -------------------------------------------------------------------
+
+    async def get_pools(self) -> list[dict[str, Any]]:
+        """GET /v3/pools - every resource pool"""
+        result: list[dict[str, Any]] = await self.call("GET", "/pools")
+        return result
+
+    async def get_pool(self, pool_id: str) -> dict[str, Any]:
+        """GET /v3/pools/{id}"""
+        result: dict[str, Any] = await self.call("GET", f"/pools/{_quote(pool_id)}")
+        return result
+
+    async def create_pool(self, name: str) -> dict[str, Any]:
+        """POST /v3/pools - an empty pool (a name in use answers 400)"""
+        result: dict[str, Any] = await self.call("POST", "/pools", json={"name": name})
+        return result
+
+    async def update_pool(self, pool_id: str, name: str) -> dict[str, Any]:
+        """PUT /v3/pools/{id} - rename"""
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/pools/{_quote(pool_id)}", json={"name": name}
+        )
+        return result
+
+    async def delete_pool(self, pool_id: str) -> None:
+        """DELETE /v3/pools/{id}, and the ACEs on "/pools/<id>" that GNS3 3.0.6 leaves
+        behind (its projects stay)"""
+        await self.call("DELETE", f"/pools/{_quote(pool_id)}")
+        await _access.delete_aces_on(self, f"/pools/{pool_id}")
+
+    async def get_pool_resources(self, pool_id: str) -> list[dict[str, Any]]:
+        """GET /v3/pools/{id}/resources - the projects in the pool, as {"resource_id"
+        (project id), "resource_type": "project", "name"}; a deleted project stays listed"""
+        result: list[dict[str, Any]] = await self.call("GET", f"/pools/{_quote(pool_id)}/resources")
+        return result
+
+    async def add_pool_resource(self, pool_id: str, project_id: str) -> None:
+        """PUT /v3/pools/{id}/resources/{project_id} - add a project (pools hold projects
+        only: another id answers 404; a project already there answers 400)"""
+        await self.call("PUT", f"/pools/{_quote(pool_id)}/resources/{_quote(project_id)}")
+
+    async def remove_pool_resource(self, pool_id: str, project_id: str) -> list[str]:
+        """DELETE /v3/pools/{id}/resources/{project_id}; returns the other pools the project
+        was put back into
+
+        GNS3 3.0.6 takes the project out of every pool; see
+        gns3v3.access.remove_pool_resource. A project not in the pool answers 404.
+        """
+        return await _access.remove_pool_resource(self, pool_id, project_id)
+
     # ---- lookups and checked operations (gns3v3.find, .nodes, .links) ---------------------
 
     async def find_project(self, name: str) -> dict[str, Any] | None:
@@ -1439,6 +1880,59 @@ class AsyncGNS3Client:
         """The added compute with this exact name, or None (never "local": GNS3 does not
         list it)"""
         return await _find.find_compute(self, name)
+
+    async def find_user(self, username: str) -> dict[str, Any] | None:
+        """The user with this username, or None"""
+        return await _find.find_user(self, username)
+
+    async def find_group(self, name: str) -> dict[str, Any] | None:
+        """The user group with this name, or None"""
+        return await _find.find_group(self, name)
+
+    async def find_role(self, name: str) -> dict[str, Any] | None:
+        """The role with this name, or None"""
+        return await _find.find_role(self, name)
+
+    async def find_privilege(self, name: str) -> dict[str, Any] | None:
+        """The privilege with this name ("Project.Audit"), or None"""
+        return await _find.find_privilege(self, name)
+
+    async def find_pool(self, name: str) -> dict[str, Any] | None:
+        """The resource pool with this name, or None"""
+        return await _find.find_pool(self, name)
+
+    async def find_appliance(self, name: str) -> dict[str, Any] | None:
+        """The appliance with this name, or None (GNS3AmbiguousNameError if several)"""
+        return await _find.find_appliance(self, name)
+
+    async def find_aces(
+        self,
+        *,
+        path: str | None = None,
+        role_id: str | None = None,
+        user_id: str | None = None,
+        group_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """The ACEs with every value given (see gns3v3.access.find_aces)"""
+        return await _access.find_aces(
+            self, path=path, role_id=role_id, user_id=user_id, group_id=group_id
+        )
+
+    async def set_group_members(self, group_id: str, user_ids: list[str]) -> dict[str, list[str]]:
+        """Make the group's members exactly `user_ids` (see gns3v3.access)"""
+        return await _access.set_group_members(self, group_id, user_ids)
+
+    async def set_role_privileges(
+        self, role_id: str, privileges: list[str]
+    ) -> dict[str, list[str]]:
+        """Make the role's privileges exactly `privileges`, names or ids (see gns3v3.access)"""
+        return await _access.set_role_privileges(self, role_id, privileges)
+
+    async def set_pool_resources(
+        self, pool_id: str, project_ids: list[str]
+    ) -> dict[str, list[str]]:
+        """Make the pool's projects exactly `project_ids` (see gns3v3.access)"""
+        return await _access.set_pool_resources(self, pool_id, project_ids)
 
     async def find_unused_images(self, image_type: str | None = None) -> list[dict[str, Any]]:
         """The images no template names: what prune_images deletes (nodes may still use
