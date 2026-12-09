@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.63.4 (MCP Server) / v0.7.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.64.0 (MCP Server) / v0.7.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.63.4 - `notification` on the gns3v3 stream + gns3v3 0.7.0 (GM-116 part 2: computes, notifications)
+**Latest Release:** v0.64.0 - link filters/captures, node + project-wide actions, `compute` tool (GM-131); includes v0.63.4 (gns3v3 0.7.0)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.63.4)
+### Recent Changes (v0.26.0 - v0.64.0)
+
+**v0.64.0** - GM-131: MCP actions for the gns3v3 0.6.0/0.7.0 endpoints. New tool `compute` (17 tools; smoke EXPECTED_TOOLS 17; `tools/compute_tools.py`): list (table + note that `local` is not listed), get (password stripped), create (host/port required, protocol http, name kept unique, `options.connect`; `GNS3UnsupportedError` -> "3.0 cannot add a compute without a password"), update (`unapplied_properties`, password never compared or echoed), delete (dry run + nodes of OPENED projects on it), connect, docker_images/virtualbox_vms/vmware_vms (default compute `local`; `local` refused for get/update/delete: GNS3 3.0.6 answers 500). `link` one-link actions (`tools/link_control_tools.py`): link = `link_id` or `node_a`+`node_b` (`Topology.links_between`, new in gns3v3 0.7.0, folded in while unpublished; several -> INVALID_PARAMETER with each link's ends); get (ends with port names + `available_filters` type->params), filters (whole set; `GNS3LinkError` -> INVALID_PARAMETER + available_filters), suspend, resume, capture_start (409 -> start a node), capture_stop, capture_save (pcap in the transfer dir, default name = capture_file_name, refuses overwrite unless options.overwrite; limits duration/idle/max_bytes, idle default 2 s when no duration; 0 packets -> warning). Results of filters {} / resume / unisolate say `recreated` + `previous_link_id` (3.0 work-around = NEW link_id). `node` (`tools/node_action_tools.py`): duplicate (stopped; default x+100; 409 on running -> NODE_RUNNING; GNS3 3.0.6 "image ... is missing" while a slot names a `disk_create` disk -> hint: clear slot, duplicate, set on both), isolate, unisolate (recreated ids matched by ends), console_reset (name/pattern/`*`), disk_create/extend/delete (Qemu only, file name without path, qcow2/qcow/vpc/vdi/raw, vmdk refused; delete dry run warns about an attached slot), idlepc, idlepc_auto (saves the value via `update_node_properties`). `project` (`tools/project_state_tools.py`): stats, lock, unlock, start_nodes (no confirm), stop/suspend/reload_nodes (dry run listing the nodes that would change), read back -> `not_<status>` (stateless types skipped; suspend never lists). Left out: `reset_link` (unbinds the link on 3.0), compute auto idle-PC (deletes AUTOIDLEPC projects). Tests `tests/unit/test_link_node_compute_actions.py`
 
 **v0.63.4** - gns3v3 0.7.0 (GM-116 part 2). `gns3v3.notifications.NotificationStream` (`client.notifications(project_id)`, async only): stream via `client.stream` (re-login on 401), read timeout 30 s (GNS3 pings every 5 s), reconnect 5 s doubling to 60 s, 404/failed login end with the error; pings dropped unless `pings=True` (`last_ping`), state `connected/error/connections/last_event_at`; break leaves the generator open until finalized (cancel task or `contextlib.aclosing`). MCP `NotificationManager.subscribe(client, project_id)` buffers it (no own httpx client/token any more), waits up to 3 s for the first ping, status `reconnects` + `server_usage`; tool docstring/instructions list real events (controller: project.*, compute.*, template.*, log.warning; node/link/drawing only on project stream). Computes: `get_compute`, `create_compute(connect=)`, `update/delete/connect_compute`, `get_compute_docker_images/virtualbox_vms/vmware_vms` (default "local"), `get_compute_auto_idlepc` (deletes every project named AUTOIDLEPC), `find_compute`. GNS3 3.0.6 facts: `local` not listed, `GET /computes/local` = 500 (UUID lookup); compute without password = 500 not stored -> FEATURES `compute_without_password` (3.1) + `GNS3UnsupportedError`; password reads `**********`; compute events come twice; HTTP project stream end never auto-closes the project (GNS3's 5 s wait is in the generator `finally`, cancelled; WebSocket does close). Tests `packages/gns3v3/tests/test_computes_and_notifications.py`, `tests/unit/test_notification_manager.py`; lab check 21/21
 
@@ -146,9 +148,9 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 **v0.26.0** - Multi-proxy support for isolated network access
 
 ### Current State
-- **16 Tools**: CRUD-style consolidation (v0.54.0: notification; v0.63.0: template)
-  - 11 CRUD tools with integrated `list` action or CRUD operations:
-    - Core: gns3_connection, project (+ snapshots, export/import), template (+ images), node, link, drawing, project_docs, node_file, notification
+- **17 Tools**: CRUD-style consolidation (v0.54.0: notification; v0.63.0: template; v0.64.0: compute)
+  - 12 CRUD tools with integrated `list` action or CRUD operations:
+    - Core: gns3_connection, project (+ snapshots, export/import, project-wide node actions), template (+ images), compute, node, link (+ filters, captures), drawing, project_docs, node_file, notification
     - SSH Proxy (v0.3.0): tftp, http_client
   - Batch-only console/SSH operations
   - Tool discovery with `search_tools()`
@@ -280,7 +282,7 @@ All linting configuration centralized in [pyproject.toml](pyproject.toml):
 ├── gns3_mcp/                    # Package source (PyPI gns3-mcp)
 ├── packages/gns3v3/             # PyPI gns3v3: GNS3 v3 API client (src/gns3v3, tests/, own README/CHANGELOG)
 │   ├── cli.py                   # `gns3-mcp` entry point, env/.env loading
-│   └── server/                  # main.py (16 tools, build_http_app), gns3_client.py, tools/, ...
+│   └── server/                  # main.py (17 tools, build_http_app), gns3_client.py, tools/, ...
 ├── mcp-server/                  # MCPB bundle (Claude Desktop)
 │   ├── manifest.json            # manifest 0.4, server.type "uv"
 │   ├── gns3_mcp_server.py       # bundle entry point
@@ -495,7 +497,7 @@ The skill lives in the plugin (v0.56.0): `plugin/skills/gns3-lab-automation/SKIL
 
 Manifest 0.4, `server.type: "uv"`: Claude Desktop installs deps from `mcp-server/pyproject.toml` (generated by `scripts/prepare_mcpb.py` from the root pyproject). No uv.exe or bootstrap in the bundle. Credentials reach the server via `mcp_config.env`, never args.
 - `just build` = prepare + `mcpb validate` + `mcpb pack` (CLI version `MCPB_CLI` in justfile, also pinned in CI)
-- `python scripts/smoke_test_mcpb.py` runs the packed bundle like Desktop does (`uv run --directory`) and checks initialize + 16 tools
+- `python scripts/smoke_test_mcpb.py` runs the packed bundle like Desktop does (`uv run --directory`) and checks initialize + 17 tools
 
 ### Regenerate Activity Diagrams
 

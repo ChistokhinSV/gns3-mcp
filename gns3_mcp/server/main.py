@@ -47,6 +47,15 @@ from prompts import (
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from tools.compute_tools import (
+    compute_list_impl,
+    connect_compute_impl,
+    create_compute_impl,
+    delete_compute_impl,
+    get_compute_impl,
+    list_computes_impl,
+    update_compute_impl,
+)
 from tools.console_tools import (
     console_batch_impl,
 )
@@ -66,8 +75,28 @@ from tools.image_tools import (
     prune_images_impl,
     upload_image_impl,
 )
+from tools.link_control_tools import (
+    capture_save_impl,
+    capture_start_impl,
+    capture_stop_impl,
+    get_link_impl,
+    resume_link_impl,
+    set_link_filters_impl,
+    suspend_link_impl,
+)
 from tools.link_tools import set_connection_impl
 from tools.local_files import confine_to_transfer_dir
+from tools.node_action_tools import (
+    console_reset_impl,
+    disk_create_impl,
+    disk_delete_impl,
+    disk_extend_impl,
+    duplicate_node_impl,
+    idlepc_auto_impl,
+    idlepc_proposals_impl,
+    isolate_node_impl,
+    unisolate_node_impl,
+)
 from tools.node_tools import (
     configure_node_network_impl,
     create_node_impl,
@@ -75,6 +104,11 @@ from tools.node_tools import (
     get_node_file_impl,
     set_node_impl,
     write_node_file_impl,
+)
+from tools.project_state_tools import (
+    project_lock_impl,
+    project_nodes_impl,
+    project_stats_impl,
 )
 from tools.project_tools import (
     close_project_impl,
@@ -974,14 +1008,22 @@ async def project(
             "snapshot_create",
             "snapshot_delete",
             "snapshot_restore",
+            "stats",
+            "lock",
+            "unlock",
+            "start_nodes",
+            "stop_nodes",
+            "suspend_nodes",
+            "reload_nodes",
         ],
         "Action: list, open, create, close, delete, get, update, duplicate, export, import, "
-        "load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore",
+        "load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore, stats, lock, "
+        "unlock, start_nodes, stop_nodes, suspend_nodes, reload_nodes",
     ],
     name: Annotated[
         str | None,
-        "Project name, exact. Required for open/create/delete; for get, update, duplicate, "
-        "export and snapshot_* it defaults to the current project",
+        "Project name, exact. Required for open/create/delete; for the other actions it "
+        "defaults to the current project",
     ] = None,
     path: Annotated[str | None, "Optional project directory path (for 'create')"] = None,
     format: Annotated[
@@ -989,8 +1031,8 @@ async def project(
     ] = "table",
     confirm: Annotated[
         bool,
-        "'delete', 'snapshot_delete', 'snapshot_restore': True acts; False (default) only "
-        "describes what would happen",
+        "'delete', 'snapshot_delete', 'snapshot_restore', 'stop_nodes', 'suspend_nodes', "
+        "'reload_nodes': True acts; False (default) only describes what would happen",
     ] = False,
     new_name: Annotated[
         str | None,
@@ -1037,6 +1079,12 @@ async def project(
         - snapshot_list / snapshot_create: Snapshots of the project, by name
         - snapshot_delete / snapshot_restore: by name; dry run unless confirm=True. A restore
           replaces nodes, links and disks with the snapshot's; GNS3 re-opens the project
+        - stats: Counts of nodes, links, drawings, snapshots; node statuses; locked or not
+        - lock / unlock: Every node and drawing (locked ones cannot be moved or deleted)
+        - start_nodes: Start every node (GNS3 starts three at a time); statuses read back
+        - stop_nodes / suspend_nodes / reload_nodes: Every node; dry run listing the nodes
+          that would change unless confirm=True. Switches, hubs, clouds and NAT keep
+          running; reload starts stopped nodes too
 
     Local files: a relative `file` is inside the transfer directory (GNS3_MCP_TRANSFER_DIR,
     default ~/.gns3-mcp/transfers). Over HTTP/SSE only paths inside it are allowed.
@@ -1053,6 +1101,8 @@ async def project(
         >>> project(action="import", file="My Lab.gns3project", new_name="My Lab copy")
         >>> project(action="snapshot_create", snapshot="before-ospf")
         >>> project(action="snapshot_restore", snapshot="before-ospf", confirm=True)
+        >>> project(action="start_nodes")
+        >>> project(action="stop_nodes", confirm=True)
     """
     app: IAppContext = ctx.request_context.lifespan_context
 
@@ -1129,6 +1179,12 @@ async def project(
         return await delete_snapshot_impl(app.gns3, target, snapshot, confirm)
     elif action == "snapshot_restore":
         return await restore_snapshot_impl(app.gns3, target, snapshot, confirm)
+    elif action == "stats":
+        return await project_stats_impl(app.gns3, target)
+    elif action in ("lock", "unlock"):
+        return await project_lock_impl(app.gns3, target, action == "lock")
+    elif action.endswith("_nodes"):
+        return await project_nodes_impl(app.gns3, target, action.removesuffix("_nodes"), confirm)
     raise ValueError(f"Unknown action: {action}")
 
 
@@ -1257,6 +1313,91 @@ async def template(
 
 
 @mcp.tool(
+    name="compute",
+    tags={"compute", "server", "management"},
+)
+async def compute(
+    ctx: Context,
+    action: Annotated[
+        Literal[
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "connect",
+            "docker_images",
+            "virtualbox_vms",
+            "vmware_vms",
+        ],
+        "Action: list, get, create, update, delete, connect (computes); docker_images, "
+        "virtualbox_vms, vmware_vms (what a compute offers for templates)",
+    ],
+    name: Annotated[str | None, "Compute name, exact"] = None,
+    compute_id: Annotated[
+        str | None,
+        "Compute id instead of name; 'local' (the GNS3 server itself, the default for the "
+        "image and VM lists)",
+    ] = None,
+    properties: Annotated[
+        Dict[str, Any] | None,
+        "'create' / 'update': protocol (http/https), host, port, user, password, name",
+    ] = None,
+    new_name: Annotated[str | None, "'update': rename"] = None,
+    options: Annotated[
+        Dict[str, Any] | None, "'create': connect (True = GNS3 connects at once)"
+    ] = None,
+    format: Annotated[
+        str, "Output format: 'table' (default) or 'json' (list and the image/VM lists)"
+    ] = "table",
+    confirm: Annotated[
+        bool, "'delete': True removes it; False (default) shows what would be removed"
+    ] = False,
+) -> str:
+    """Manage GNS3 computes: the GNS3 servers that run nodes
+
+    Actions:
+        - list: Computes added to this GNS3 controller, with connection and load. The
+          built-in 'local' compute (the GNS3 server itself) is not listed by GNS3
+        - get: Every setting of one added compute (the password is never shown)
+        - create: Add a compute from properties (host and port required; GNS3 3.0 also
+          needs user and password). options {"connect": True} connects at once
+        - update: Change protocol, host, port, user, password or rename (new_name)
+        - delete: Remove an added compute; dry run (with the nodes of opened projects that
+          run on it) unless confirm=True
+        - connect: Make GNS3 connect to the compute now
+        - docker_images / virtualbox_vms / vmware_vms: What a compute (default 'local') has
+          for Docker, VirtualBox and VMware templates
+
+    Examples:
+        >>> compute(action="list")
+        >>> compute(action="docker_images")                          # on the GNS3 server
+        >>> compute(action="create", name="lab2", properties={"host": "10.0.0.5",
+        ...         "port": 3080, "user": "gns3", "password": "..."})
+        >>> compute(action="connect", name="lab2")
+        >>> compute(action="delete", name="lab2", confirm=True)
+    """
+    app: IAppContext = ctx.request_context.lifespan_context
+    gns3 = app.gns3
+
+    if action == "list":
+        return await list_computes_impl(gns3, format)
+    elif action == "get":
+        return await get_compute_impl(gns3, name, compute_id)
+    elif action == "create":
+        return await create_compute_impl(gns3, name, properties, options)
+    elif action == "update":
+        return await update_compute_impl(gns3, name, compute_id, properties, new_name)
+    elif action == "delete":
+        return await delete_compute_impl(gns3, name, compute_id, confirm)
+    elif action == "connect":
+        return await connect_compute_impl(gns3, name, compute_id)
+    elif action in ("docker_images", "virtualbox_vms", "vmware_vms"):
+        return await compute_list_impl(gns3, action, name, compute_id, format)
+    raise ValueError(f"Unknown action: {action}")
+
+
+@mcp.tool(
     name="node",
     tags={"node", "topology", "modifies-state", "bulk", "idempotent"},
     annotations={"idempotent": True},
@@ -1264,8 +1405,24 @@ async def template(
 async def node(
     ctx: Context,
     action: Annotated[
-        Literal["list", "create", "delete", "set"],
-        "Action: 'list' (list nodes), 'create' (new node), 'delete' (remove node), or 'set' (configure/control node)",
+        Literal[
+            "list",
+            "create",
+            "delete",
+            "set",
+            "duplicate",
+            "isolate",
+            "unisolate",
+            "console_reset",
+            "disk_create",
+            "disk_extend",
+            "disk_delete",
+            "idlepc",
+            "idlepc_auto",
+        ],
+        "Action: 'list', 'create', 'delete', 'set' (configure/control); 'duplicate', "
+        "'isolate', 'unisolate', 'console_reset'; Qemu disks 'disk_create', 'disk_extend', "
+        "'disk_delete'; Dynamips 'idlepc', 'idlepc_auto'",
     ],
     project_id: Annotated[str | None, "Project ID (required for 'list')"] = None,
     node_name: Annotated[
@@ -1284,7 +1441,9 @@ async def node(
     z: Annotated[int | None, "Z-order layer for overlapping nodes"] = None,
     locked: Annotated[bool | None, "Lock position to prevent GUI moves"] = None,
     ports: Annotated[int | None, "Number of ports (ethernet_switch nodes only)"] = None,
-    name: Annotated[str | None, "New name (REQUIRES node stopped)"] = None,
+    name: Annotated[
+        str | None, "'set': new name (REQUIRES node stopped); 'duplicate': name of the copy"
+    ] = None,
     ram: Annotated[int | None, "RAM in MB (QEMU nodes only)"] = None,
     cpus: Annotated[int | None, "Number of CPUs (QEMU nodes only)"] = None,
     hda_disk_image: Annotated[
@@ -1314,9 +1473,18 @@ async def node(
     ] = True,
     confirm: Annotated[
         bool,
-        "'delete' with a wildcard pattern: True deletes every match; False (default) only "
-        "lists the matches",
+        "'delete' with a wildcard pattern, 'disk_delete': True deletes; False (default) only "
+        "describes what would be deleted",
     ] = False,
+    disk: Annotated[
+        str | None,
+        "'disk_create' / 'disk_extend' / 'disk_delete': disk file name in the Qemu node's own "
+        "folder, e.g. 'data.qcow2'",
+    ] = None,
+    size_mb: Annotated[int | None, "'disk_create': size in MB; 'disk_extend': MB to add"] = None,
+    disk_format: Annotated[
+        str | None, "'disk_create': qcow2 (default), qcow, vpc, vdi or raw"
+    ] = None,
 ) -> str:
     """Manage GNS3 nodes (CRUD operations)
 
@@ -1328,6 +1496,17 @@ async def node(
         - create: Create new node from template at specified coordinates
         - delete: Delete node(s) from project (WARNING: destructive, cannot be undone)
         - set: Configure node properties and/or control state (supports wildcards/bulk)
+        - duplicate: Copy a STOPPED node (settings, files, disks) to x/y (default: right of
+          it); name = name of the copy (default: GNS3's next free name, PC2 -> PC3)
+        - isolate / unisolate: Suspend / resume every link of a node (it keeps running).
+          On GNS3 3.0 unisolate creates links without filters again: new link_ids
+        - console_reset: Restart a node's console (node_name, pattern, or "*" = every node)
+        - disk_create / disk_extend / disk_delete: Disk images in a Qemu node's own folder
+          (disk, size_mb, disk_format). Attach with set hdb_disk_image=<disk>.
+          disk_delete is a dry run unless confirm=True
+        - idlepc: Idle-PC values for a Dynamips router (GNS3 sets its idle-pc to 0x0 to
+          measure; save one with set properties={"idlepc": "0x..."})
+        - idlepc_auto: GNS3's best Idle-PC value, saved on the node
 
     Wildcard Patterns (for 'set' and 'delete'):
         - Single node: "Router1"
@@ -1383,8 +1562,43 @@ async def node(
         # Configure node properties
         >>> node(action="set", node_name="R1", x=100, y=200, ram=2048)
         >>> node(action="set", node_name="ops1", hda_disk_image="ops1-60G.qcow2", options="-cpu host")
+
+        # Copy, isolate, disks, idle-PC
+        >>> node(action="duplicate", node_name="PC1", name="PC9", x=300, y=0)
+        >>> node(action="isolate", node_name="R1")
+        >>> node(action="disk_create", node_name="ops1", disk="data.qcow2", size_mb=10240)
+        >>> node(action="idlepc_auto", node_name="R7200")
     """
     app: IAppContext = ctx.request_context.lifespan_context
+
+    node_actions = {
+        "isolate": isolate_node_impl,
+        "unisolate": unisolate_node_impl,
+        "console_reset": console_reset_impl,
+        "idlepc": idlepc_proposals_impl,
+        "idlepc_auto": idlepc_auto_impl,
+    }
+    if action in node_actions or action in (
+        "duplicate",
+        "disk_create",
+        "disk_extend",
+        "disk_delete",
+    ):
+        error = await validate_current_project(app)
+        if error:
+            return error
+    if action in node_actions:
+        return await node_actions[action](app.gns3, app.current_project_id, node_name)
+    if action == "duplicate":
+        return await duplicate_node_impl(app.gns3, app.current_project_id, node_name, x, y, name)
+    if action == "disk_create":
+        return await disk_create_impl(
+            app.gns3, app.current_project_id, node_name, disk, size_mb, disk_format
+        )
+    if action == "disk_extend":
+        return await disk_extend_impl(app.gns3, app.current_project_id, node_name, disk, size_mb)
+    if action == "disk_delete":
+        return await disk_delete_impl(app.gns3, app.current_project_id, node_name, disk, confirm)
 
     # QEMU disk/cdrom/options travel as raw properties (explicit params win)
     qemu_props = {
@@ -1605,7 +1819,19 @@ async def console(
 async def link(
     ctx: Context,
     action: Annotated[
-        Literal["list", "batch"], "Action: 'list' (list links) or 'batch' (batch operations)"
+        Literal[
+            "list",
+            "batch",
+            "get",
+            "filters",
+            "suspend",
+            "resume",
+            "capture_start",
+            "capture_stop",
+            "capture_save",
+        ],
+        "Action: 'list', 'batch' (connect/disconnect); one link: 'get', 'filters', 'suspend', "
+        "'resume', 'capture_start', 'capture_stop', 'capture_save'",
     ],
     project_id: Annotated[str | None, "Project ID (required for 'list')"] = None,
     connections: Annotated[
@@ -1614,6 +1840,30 @@ async def link(
     format: Annotated[
         str, "Not used: 'list' always returns JSON (link ids, both ends, port names)"
     ] = "table",
+    link_id: Annotated[
+        str | None, "One-link actions: the link's id (from 'list'), or give node_a + node_b"
+    ] = None,
+    node_a: Annotated[
+        str | None, "One-link actions: a node of the link (with node_b; the one link between)"
+    ] = None,
+    node_b: Annotated[str | None, "One-link actions: the other node of the link"] = None,
+    filters: Annotated[
+        Dict[str, Any] | None,
+        "'filters': the full set the link should have, e.g. {'delay': [100, 10], "
+        "'packet_loss': [5], 'corrupt': [1], 'frequency_drop': [10], 'bpf': ['icmp']}; "
+        "{} removes all",
+    ] = None,
+    file: Annotated[
+        str | None,
+        "'capture_save': pcap file on the machine running gns3-mcp (relative = in the "
+        "transfer dir; default: the capture's name)",
+    ] = None,
+    options: Annotated[
+        Dict[str, Any] | None,
+        "'capture_start': capture_file_name, data_link_type (DLT_EN10MB default); "
+        "'capture_save': duration (s), idle (s, default 2 when no duration), max_bytes, "
+        "overwrite",
+    ] = None,
 ) -> str:
     """Manage network connections (links)
 
@@ -1622,6 +1872,20 @@ async def link(
     Actions:
         - list: List all links in a project
         - batch: Execute multiple connect/disconnect operations with two-phase validation
+
+    One-link actions (current project; link_id, or node_a + node_b when one link joins them):
+        - get: Both ends, filters, suspended, capture state, and the filters it can run
+        - filters: Replace the link's filters (checked against what it can run first);
+          {} removes all. delay [ms, jitter ms], packet_loss [%], corrupt [%],
+          frequency_drop [every n-th; -1 = all], bpf ["expression"] (drops what matches)
+        - suspend / resume: The link stays but carries no traffic / traffic again
+        - capture_start / capture_stop: Packet capture on the GNS3 server (a node on the
+          link must run; the capture ends when a node of the link stops)
+        - capture_save: Save the running capture to a pcap file on the gns3-mcp machine;
+          only while it runs, so before capture_stop. Without duration it returns once no
+          new packet came for `idle` s (default 2): what was captured so far
+        - On GNS3 3.0, removing every filter and resuming a link without filters create
+          the link again (GNS3 bug): the result gives the NEW link_id
 
     Two-phase execution for batch operations prevents partial topology changes:
     1. VALIDATE ALL operations in order (check nodes exist, ports free, adapters valid);
@@ -1656,9 +1920,37 @@ async def link(
         # Disconnect link (batch)
         >>> link(action="batch", connections=[{"action": "disconnect", "link_id": "abc123"}])
 
+        # One link
+        >>> link(action="filters", node_a="R1", node_b="R2", filters={"delay": [100, 10]})
+        >>> link(action="capture_start", link_id="abc123")
+        >>> link(action="capture_save", link_id="abc123", options={"duration": 10})
+
     Returns: JSON with OperationResult (completed and failed operations) or list of links
     """
     app: IAppContext = ctx.request_context.lifespan_context
+
+    if action not in ("list", "batch"):
+        error = await validate_current_project(app)
+        if error:
+            return error
+        pid = app.current_project_id
+        if action == "get":
+            return await get_link_impl(app.gns3, pid, link_id, node_a, node_b)
+        if action == "filters":
+            return await set_link_filters_impl(app.gns3, pid, link_id, node_a, node_b, filters)
+        if action == "suspend":
+            return await suspend_link_impl(app.gns3, pid, link_id, node_a, node_b)
+        if action == "resume":
+            return await resume_link_impl(app.gns3, pid, link_id, node_a, node_b)
+        if action == "capture_start":
+            return await capture_start_impl(app.gns3, pid, link_id, node_a, node_b, options)
+        if action == "capture_stop":
+            return await capture_stop_impl(app.gns3, pid, link_id, node_a, node_b)
+        if action == "capture_save":
+            return await capture_save_impl(
+                app.gns3, pid, link_id, node_a, node_b, file, options, ctx
+            )
+        raise ValueError(f"Unknown action: {action}")
 
     if action == "list":
         if not project_id:
@@ -2325,7 +2617,9 @@ TOOL_REGISTRY = {
         "capabilities": ["CRUD", "idempotent"],
         "resources": ["projects://"],
         "description": "Manage GNS3 projects and snapshots (list, open, create, close, delete, "
-        "get, update, duplicate, export, import, load, snapshot_*)",
+        "get, update, duplicate, export, import, load, snapshot_*), counts and locking (stats, "
+        "lock, unlock) and every node at once (start_nodes, stop_nodes, suspend_nodes, "
+        "reload_nodes)",
         "actions": [
             "list",
             "open",
@@ -2342,6 +2636,13 @@ TOOL_REGISTRY = {
             "snapshot_create",
             "snapshot_delete",
             "snapshot_restore",
+            "stats",
+            "lock",
+            "unlock",
+            "start_nodes",
+            "stop_nodes",
+            "suspend_nodes",
+            "reload_nodes",
         ],
     },
     "template": {
@@ -2364,19 +2665,64 @@ TOOL_REGISTRY = {
             "image_prune",
         ],
     },
+    "compute": {
+        "categories": ["compute", "server", "management"],
+        "capabilities": ["CRUD"],
+        "resources": [],
+        "description": "Manage GNS3 computes, the servers that run nodes (list, get, create, "
+        "update, delete, connect) and what one offers for templates (docker_images, "
+        "virtualbox_vms, vmware_vms)",
+        "actions": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "connect",
+            "docker_images",
+            "virtualbox_vms",
+            "vmware_vms",
+        ],
+    },
     "node": {
         "categories": ["node", "topology"],
         "capabilities": ["CRUD", "bulk", "wildcard", "parallel"],
         "resources": ["nodes://{project_id}/"],
-        "description": "Manage GNS3 nodes (list, create, delete, configure/control)",
-        "actions": ["list", "create", "delete", "set"],
+        "description": "Manage GNS3 nodes (list, create, delete, configure/control, duplicate, "
+        "isolate/unisolate, console_reset, Qemu disks, Dynamips idle-PC)",
+        "actions": [
+            "list",
+            "create",
+            "delete",
+            "set",
+            "duplicate",
+            "isolate",
+            "unisolate",
+            "console_reset",
+            "disk_create",
+            "disk_extend",
+            "disk_delete",
+            "idlepc",
+            "idlepc_auto",
+        ],
     },
     "link": {
         "categories": ["connection", "topology"],
         "capabilities": ["CRUD", "batch", "parallel"],
         "resources": ["links://{project_id}/"],
-        "description": "Manage network connections/links (list, batch operations)",
-        "actions": ["list", "batch"],
+        "description": "Manage network connections/links (list, batch connect/disconnect) and "
+        "one link (get, filters for delay/loss/corruption, suspend, resume, packet captures)",
+        "actions": [
+            "list",
+            "batch",
+            "get",
+            "filters",
+            "suspend",
+            "resume",
+            "capture_start",
+            "capture_stop",
+            "capture_save",
+        ],
     },
     "drawing": {
         "categories": ["drawing", "visualization"],

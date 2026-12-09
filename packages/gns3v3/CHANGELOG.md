@@ -25,6 +25,8 @@ Computes and the notification streams (GM-116, part 2). Tested against GNS3 3.0.
   loop with the error. State for other tasks: `connected`, `error`, `connections`,
   `last_event_at`. `iter_notifications` is one connection; `parse_notification` skips blank
   and broken lines
+- `Topology.links_between(node_a, node_b)`: every link between two nodes given by name,
+  either direction, on any ports (`GNS3LinkError` NODE_NOT_FOUND for an unknown name)
 - Seen on GNS3 3.0.6: the controller stream has `project.*`, `compute.*`, `template.*` and
   some `log.warning`; node, link and drawing events only come on a project's stream; every
   compute event comes twice; ending an HTTP project stream does not close the project, even

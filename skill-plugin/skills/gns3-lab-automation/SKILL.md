@@ -1,6 +1,6 @@
 ---
 name: gns3-lab-automation
-description: Build, wire, configure and troubleshoot GNS3 network labs through the gns3 MCP tools - projects, snapshots, project archives, templates, disk images, nodes (RAM, CPUs, QEMU disks, CD-ROM, options), links, device consoles, SSH, drawings and topology export. Use when the user mentions GNS3, a network lab or topology, lab routers/switches/firewalls/VMs, or asks to create, start, cable, configure or debug lab devices.
+description: Build, wire, configure and troubleshoot GNS3 network labs through the gns3 MCP tools - projects, snapshots, project archives, templates, disk images, computes, nodes (RAM, CPUs, QEMU disks, CD-ROM, options), links (delay/loss filters, packet captures), device consoles, SSH, drawings and topology export. Use when the user mentions GNS3, a network lab or topology, lab routers/switches/firewalls/VMs, or asks to create, start, cable, configure or debug lab devices.
 ---
 
 # GNS3 Lab Automation
@@ -19,10 +19,11 @@ The tools come from the `gns3` MCP server, which this skill does not include. Th
 
 | Tool | Use it for |
 |---|---|
-| `project` | `list`, `open` (by name), `create` (auto-opens), `close`, `delete`; `get`, `update`, `duplicate`, `export`, `import`, `load`; `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` |
+| `project` | `list`, `open` (by name), `create` (auto-opens), `close`, `delete`; `get`, `update`, `duplicate`, `export`, `import`, `load`; `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore`; `stats`, `lock`, `unlock`; `start_nodes`, `stop_nodes`, `suspend_nodes`, `reload_nodes` |
 | `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images: `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` |
-| `node` | `list`, `create` from a template, `delete`, `set` (properties and start/stop/suspend/reload/restart; wildcards) |
-| `link` | `list`, `batch` connect/disconnect (validated before anything changes) |
+| `compute` | GNS3 servers that run nodes: `list`, `get`, `create`, `update`, `delete`, `connect`; `docker_images`, `virtualbox_vms`, `vmware_vms` |
+| `node` | `list`, `create` from a template, `delete`, `set` (properties and start/stop/suspend/reload/restart; wildcards); `duplicate`, `isolate`, `unisolate`, `console_reset`, `disk_create`, `disk_extend`, `disk_delete`, `idlepc`, `idlepc_auto` |
+| `link` | `list`, `batch` connect/disconnect (validated before anything changes); one link: `get`, `filters`, `suspend`, `resume`, `capture_start`, `capture_stop`, `capture_save` |
 | `console` | batch of `send`, `send_and_wait`, `read`, `keystroke` on telnet consoles |
 | `ssh` | batch of `configure`, `command`, `read`, `disconnect` through the SSH proxy (Netmiko) |
 | `node_file` | Docker nodes: `read`, `write`, `configure_network` |
@@ -42,8 +43,9 @@ The tools come from the `gns3` MCP server, which this skill does not include. Th
 3. **Nodes boot slowly.** `node(action="set", state_action="start")` waits up to ~60 s for `started`; consoles and SSH need the OS to finish booting after that.
 4. **Console first-access rule.** The first batch for a node that was never accessed may only contain `read` ops; other ops are skipped. Read once, then send. A console that dropped (node restart, network reset) is reopened by the next op with the read-first state kept; that result carries `warnings`.
 5. **Trust the reports.** A `node` result with `unapplied_properties` or `Warning: not applied by GNS3` means GNS3 ignored those keys - fix the key name for that node type instead of retrying. Error `details` carry GNS3's reason (missing image, connected switch, node must be stopped).
-6. **Dry runs first.** Deleting or overwriting actions (project/snapshot/template/image delete, `snapshot_restore`, `image_prune`, node delete by pattern) only describe what they would do until `confirm=True`. Show the user the dry run before confirming.
-7. **Record what you build** (IPs, logins, purpose) with `project_docs(action="update")`.
+6. **Dry runs first.** Deleting, overwriting or interrupting actions (project/snapshot/template/image/compute delete, `snapshot_restore`, `image_prune`, node delete by pattern, `disk_delete`, `stop_nodes`, `suspend_nodes`, `reload_nodes`) only describe what they would do until `confirm=True`. Show the user the dry run before confirming.
+7. **Links can get a new id.** On GNS3 3.0, removing all filters of a link, resuming a link without filters and `unisolate` create the link again (`recreated`, new `link_id` in the result). Use the new id.
+8. **Record what you build** (IPs, logins, purpose) with `project_docs(action="update")`.
 
 ## Find things
 
@@ -103,6 +105,27 @@ node(action="set", node_name='["R1","R2"]', state_action="restart", parallel=Fal
 
 Patterns: `*`, `Prefix*`, `*-Suffix`, `R[123]`, JSON array.
 
+The whole project through GNS3's own calls (three nodes at a time); the result names nodes that did not get there (`not_started` / `not_stopped`):
+
+```python
+project(action="start_nodes")
+project(action="stop_nodes")                 # lists what would stop; again with confirm=True
+```
+
+### Copy, isolate and other node actions
+
+```python
+node(action="duplicate", node_name="R1", name="R1-copy")   # stopped node, with its disks and files
+node(action="isolate", node_name="R1")                     # suspend every link, node keeps running
+node(action="unisolate", node_name="R1")
+node(action="console_reset", node_name="R1")               # stuck console; '*' = all nodes
+node(action="disk_create", node_name="ops1", disk="data.qcow2", size_mb=20480)
+node(action="set", node_name="ops1", hdb_disk_image="data.qcow2")   # node stopped
+node(action="idlepc_auto", node_name="R7")                 # Dynamips: find and save idle-pc
+```
+
+Node disks (`disk_create`, `disk_extend` adds `size_mb`, `disk_delete` dry run) live in a Qemu node's own folder; GNS3 looks in the images folder first, so use a name no image has. Clear such a slot before `duplicate` and set it again on both nodes afterwards.
+
 ### Remove nodes
 
 ```python
@@ -126,6 +149,20 @@ project(action="import", file="Lab1.gns3project", new_name="Lab1 restored")
 
 Snapshots go by name. A restore re-opens the project with its nodes stopped: start them again. Export/import files live on the machine running gns3-mcp (relative paths: `~/.gns3-mcp/transfers`).
 
+## Impair and capture links
+
+```python
+link(action="get", node_a="R1", node_b="R2")      # ends, filters, capture, filters on offer
+link(action="filters", node_a="R1", node_b="R2", filters={"delay": [100, 10], "packet_loss": [5]})
+link(action="filters", node_a="R1", node_b="R2", filters={})   # remove all
+link(action="suspend", node_a="R1", node_b="R2")  # cable 'pulled'; resume puts it back
+link(action="capture_start", node_a="R1", node_b="R2")
+link(action="capture_save", node_a="R1", node_b="R2", options={"duration": 10})
+link(action="capture_stop", node_a="R1", node_b="R2")
+```
+
+Give `link_id` when two nodes share several links. Filters: `delay` [ms, jitter], `packet_loss` [%], `corrupt` [%], `frequency_drop` [n], `bpf` ["expr"]. A capture needs a running node on the link and ends when one stops; save it while it runs (`capture_save` before `capture_stop`). The pcap lands on the gns3-mcp machine like exports.
+
 ## Templates and disk images
 
 ```python
@@ -137,6 +174,8 @@ template(action="image_create", image="ops1-60G.qcow2", size_mb=61440)   # empty
 ```
 
 Never confirm `image_prune` without the user: it deletes every image no template names, even ones nodes still boot from.
+
+For Docker, VirtualBox or VMware templates, `compute(action="docker_images")` (and `virtualbox_vms`, `vmware_vms`) shows what the GNS3 server has. The built-in `local` compute is not listed by `compute list`; GNS3 3.0 adds other computes only with user and password.
 
 ## Configure devices over the console
 

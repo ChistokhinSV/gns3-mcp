@@ -5,6 +5,47 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.64.0] - 2026-12-09 - Link Filters, Captures, Computes and Project-Wide Node Actions
+
+### Added
+- **One-link actions on `link`** (GM-131): `get` (both ends with port names, filters,
+  suspension, capture, and the filters the link can run), `filters` (replace the whole set,
+  checked against what the link offers before anything is sent; `{}` removes all),
+  `suspend` / `resume`, `capture_start`, `capture_stop`, `capture_save`. A link is given by
+  `link_id` or by `node_a` + `node_b` when one link joins them; several links answer with
+  each one's id and ends.
+- **`capture_save`** writes the running capture to a pcap file on the machine running
+  gns3-mcp (transfer directory, like `project export`). It stops on `duration`, `max_bytes`,
+  or after `idle` seconds without a new packet (default 2 s when no duration: what was
+  captured so far). GNS3 streams a capture only while it runs, so save before `capture_stop`.
+- **Node actions**: `duplicate` (stopped node; default position right of it; name checked),
+  `isolate` / `unisolate`, `console_reset` (one node, a pattern or `*`), `disk_create` /
+  `disk_extend` / `disk_delete` for disks in a Qemu node's own folder (`disk_delete` is a dry
+  run unless `confirm=True` and warns when a disk slot names the disk), `idlepc` (Dynamips
+  proposals) and `idlepc_auto` (GNS3's best value, saved on the node: GNS3 itself only sets it
+  on the running router).
+- **Project actions**: `stats` (counts, node statuses, lock), `lock` / `unlock`,
+  `start_nodes`, `stop_nodes`, `suspend_nodes`, `reload_nodes` through GNS3's own calls. Stop,
+  suspend and reload list the nodes they would change unless `confirm=True`; the results read
+  the nodes back and name those that did not get there (`not_started`, `not_stopped`).
+- **New `compute` tool** (17 tools): `list`, `get`, `create`, `update`, `delete` (dry run with
+  the nodes of opened projects on it), `connect`, and `docker_images`, `virtualbox_vms`,
+  `vmware_vms` (default: the GNS3 server itself, `local`). Passwords are never shown. GNS3
+  3.0's limits are worded: `local` has no record (`get` answers 500 there), and a compute
+  without user and password cannot be added.
+- gns3v3 0.7.0 (not yet published, so no version change): `Topology.links_between(node_a,
+  node_b)`.
+
+### Notes
+- On GNS3 3.0, removing every filter of a link, resuming a link without filters and
+  `unisolate` delete the link and create it again between the same ports (gns3v3's work-around
+  for a GNS3 bug). The results say `recreated` and give the new `link_id`.
+- GNS3 3.0.6 cannot `duplicate` a Qemu node while a disk slot names a disk made with
+  `disk_create` ("The image ... is missing"); the error now says to clear that slot, duplicate,
+  then set it again on both nodes (the copy gets its own copy of the disk file).
+- Left out on purpose: GNS3's link reset (it unbinds the link in GNS3 3.0) and the compute
+  auto idle-PC (it deletes every project named AUTOIDLEPC).
+
 ## [0.63.4] - 2026-12-09 - Notification Stream That Recovers
 
 ### Changed

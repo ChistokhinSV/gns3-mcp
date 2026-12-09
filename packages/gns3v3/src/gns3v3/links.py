@@ -359,6 +359,21 @@ class Topology:
                 return link
         return None
 
+    def links_between(self, node_a: str, node_b: str) -> list[dict[str, Any]]:
+        """Every link between two nodes given by name, either direction, on any ports
+
+        Raises GNS3LinkError NODE_NOT_FOUND for a name the project does not have. Use it to
+        address a link by its two nodes; more than one result means the caller must pick
+        one by link_id (or by ports with find_link).
+        """
+        wanted = {self.node(node_a)["node_id"], self.node(node_b)["node_id"]}
+        return [
+            link
+            for link in self.links
+            if len(link.get("nodes", [])) == 2
+            and {e.get("node_id") for e in link["nodes"]} == wanted
+        ]
+
 
 async def find_link(
     client: AsyncGNS3Client,

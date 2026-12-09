@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "gns3-mcp",
   "display_name": "GNS3 Lab Controller",
-  "version": "0.63.4",
+  "version": "0.64.0",
   "description": "GNS3 lab automation with AI agent",
   "long_description": "GNS3 v3 lab automation MCP server with 15 CRUD-style tools. Create/modify nodes (RAM, CPUs, QEMU disks, CD-ROM, options), wire links, configure devices via console/SSH, topology management, real-time notifications. Dependencies are installed by Claude Desktop with uv on first start.",
   "homepage": "https://github.com/ChistokhinSV/gns3-mcp",
@@ -72,19 +72,23 @@
     },
     {
       "name": "project",
-      "description": "Manage GNS3 projects and snapshots. Actions: list, open, create, close, delete, get, update, duplicate, export, import, load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore"
+      "description": "Manage GNS3 projects and snapshots. Actions: list, open, create, close, delete, get, update, duplicate, export, import, load, snapshot_list, snapshot_create, snapshot_delete, snapshot_restore, stats, lock, unlock, start_nodes, stop_nodes, suspend_nodes, reload_nodes"
     },
     {
       "name": "template",
       "description": "Manage templates and disk images. Actions: list, get, create, update, delete, duplicate, image_list, image_upload, image_create, image_delete, image_prune"
     },
     {
+      "name": "compute",
+      "description": "Manage computes (GNS3 servers that run nodes) and list what they offer. Actions: list, get, create, update, delete, connect, docker_images, virtualbox_vms, vmware_vms"
+    },
+    {
       "name": "node",
-      "description": "CRUD: Manage nodes (list, create, delete, set properties/state). Supports wildcards ('*', 'Router*'), JSON arrays, parallel execution. Actions: list, create, delete, set"
+      "description": "CRUD: Manage nodes (list, create, delete, set properties/state). Supports wildcards ('*', 'Router*'), JSON arrays, parallel execution. Actions: list, create, delete, set, duplicate, isolate, unisolate, console_reset, disk_create, disk_extend, disk_delete, idlepc, idlepc_auto"
     },
     {
       "name": "link",
-      "description": "CRUD: Manage network connections (list, batch connect/disconnect). Two-phase validation. Actions: list, batch"
+      "description": "CRUD: Manage network connections (list, batch connect/disconnect with two-phase validation) and one link (filters, suspend, packet capture to pcap). Actions: list, batch, get, filters, suspend, resume, capture_start, capture_stop, capture_save"
     },
     {
       "name": "node_file",

@@ -1,6 +1,6 @@
 # GNS3 MCP Server
 
-Automation for GNS3 v3 network labs: projects and snapshots, templates and disk images, nodes, links, device consoles (telnet), SSH through a proxy, drawings, notifications and topology export.
+Automation for GNS3 v3 network labs: projects and snapshots, templates and disk images, computes, nodes, links (filters, captures), device consoles (telnet), SSH through a proxy, drawings, notifications and topology export.
 
 ## Rules
 
@@ -11,17 +11,19 @@ Automation for GNS3 v3 network labs: projects and snapshots, templates and disk 
 - **Console first access.** The first `console` batch for a node never accessed may contain only `read` operations; other operations are skipped. Read once, then send.
 - **Dropped consoles reopen by themselves.** If a node's console connection closed (node restart, network reset), the next `console` operation reopens it and keeps the read-first state; that result has a `warnings` entry. `CONSOLE_DISCONNECTED` means reopening failed.
 - **Trust what results say.** `unapplied_properties` (create) or `Warning: not applied by GNS3` (set) means GNS3 ignored those keys for that node type. Error `details` carry GNS3's reason (missing image, connected switch, node must be stopped).
-- **Dry run first.** Actions that delete or overwrite (`project` delete / `snapshot_delete` / `snapshot_restore`, `template` delete / `image_delete` / `image_prune`, `node` delete by pattern) only describe what they would do unless `confirm=True`. Show the user that result before you confirm.
+- **Dry run first.** Actions that delete, overwrite or interrupt running devices (`project` delete / `snapshot_delete` / `snapshot_restore` / `stop_nodes` / `suspend_nodes` / `reload_nodes`, `template` delete / `image_delete` / `image_prune`, `node` delete by pattern / `disk_delete`, `compute` delete) only describe what they would do unless `confirm=True`. Show the user that result before you confirm.
+- **Links can get a new id.** On GNS3 3.0, removing every filter of a link, resuming a link without filters and `node` `unisolate` delete the link and create it again between the same ports (a GNS3 bug leaves it unchanged otherwise). The result says `recreated` and gives the new `link_id`; use that one afterwards.
 - **Record what you build** with `project_docs(action="update", content=...)`.
 
 ## Tools
 
 | Tool | Actions / operations |
 |---|---|
-| `project` | `list`, `open`, `create` (auto-opens), `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` |
+| `project` | `list`, `open`, `create` (auto-opens), `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore`, `stats`, `lock`, `unlock`, `start_nodes`, `stop_nodes`, `suspend_nodes`, `reload_nodes` |
 | `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images: `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` |
-| `node` | `list`, `create` (from template), `delete`, `set` (properties; `state_action` start/stop/suspend/reload/restart) |
-| `link` | `list`, `batch` of `connect` / `disconnect` (all validated before any change) |
+| `compute` | `list`, `get`, `create`, `update`, `delete`, `connect`; `docker_images`, `virtualbox_vms`, `vmware_vms` |
+| `node` | `list`, `create` (from template), `delete`, `set` (properties; `state_action` start/stop/suspend/reload/restart), `duplicate`, `isolate`, `unisolate`, `console_reset`, `disk_create`, `disk_extend`, `disk_delete`, `idlepc`, `idlepc_auto` |
+| `link` | `list`, `batch` of `connect` / `disconnect` (all validated before any change); one link: `get`, `filters`, `suspend`, `resume`, `capture_start`, `capture_stop`, `capture_save` |
 | `console` | batch of `send`, `send_and_wait`, `read`, `keystroke` |
 | `ssh` | batch of `configure`, `command`, `read`, `disconnect` (Netmiko, via SSH proxy) |
 | `node_file` | Docker nodes: `read`, `write`, `configure_network` |
@@ -50,6 +52,8 @@ project(action="import", file="Lab.gns3project", new_name="Lab restored") # open
 - Snapshots go by name: GNS3 gives them new ids whenever it reloads the project. A restore replaces nodes, links and disks and re-opens the project with its nodes stopped.
 - `export` / `import` files are on the machine running gns3-mcp, not on the GNS3 server: a relative `file` is in the transfer directory (`GNS3_MCP_TRANSFER_DIR`, default `~/.gns3-mcp/transfers`); over HTTP only paths inside it are allowed. `export` refuses to overwrite unless `options={"overwrite": True}`; `include_images` can make the archive many GB.
 - `load` opens a `.gns3` file by its path on the GNS3 server.
+- `stats` counts nodes, links, drawings and snapshots and node statuses; `lock` / `unlock` pin every node and drawing in place.
+- `start_nodes` starts every node at once (GNS3 runs three at a time); `stop_nodes`, `suspend_nodes` and `reload_nodes` list the nodes they would change unless `confirm=True`. Results read the nodes back: `not_started` / `not_stopped` name the ones that did not get there. Switches, hubs, clouds and NAT always run; `reload_nodes` also starts stopped nodes.
 
 ## Templates and images
 
@@ -65,6 +69,19 @@ template(action="image_create", image="empty60G.qcow2", size_mb=61440)
 - Template names stay unique: create, rename and duplicate refuse a taken name. Nodes made from a template keep their own settings when it changes or is deleted.
 - Upload an image before a template or node uses it. GNS3 refuses to replace an image (delete it first) or delete one a template uses.
 - `image_prune` deletes every image no template names, even ones that nodes still boot from. Never confirm it without the user; its dry run lists the images.
+
+## Computes
+
+```python
+compute(action="list")                                  # added computes; 'local' is not listed
+compute(action="docker_images")                         # on the GNS3 server itself ('local')
+compute(action="create", name="lab2", properties={"host": "10.0.0.5", "port": 3080,
+        "user": "gns3", "password": "..."}, options={"connect": True})
+compute(action="delete", name="lab2")                   # dry run: nodes of opened projects on it
+```
+
+- The built-in `local` compute has no record in GNS3 3.0: `get` / `update` / `delete` work only on added computes; `local` works for `docker_images`, `virtualbox_vms`, `vmware_vms`.
+- GNS3 3.0 cannot add a compute without user and password (fixed in 3.1). Passwords are never shown.
 
 ## Nodes
 
@@ -83,6 +100,20 @@ node(action="set", node_name="*", state_action="start")        # all nodes, in p
 - Switch `ports` can change only while no links are attached.
 - First use of a template with big disk images (Windows, multi-GB qcow2) can keep GNS3 busy for minutes. `create` waits up to 180 s, then looks for the node and names and places it. A `TIMEOUT` error means the node may still appear: do not create again; check `node(action="list")` later and fix name/position with `node(action="set")`.
 
+```python
+node(action="duplicate", node_name="R1", name="R1-copy")       # stopped node; x/y default: right of it
+node(action="isolate", node_name="R1")                         # suspend all its links, node keeps running
+node(action="unisolate", node_name="R1")
+node(action="console_reset", node_name="R*")                   # '*' = every node
+node(action="disk_create", node_name="ops1", disk="data.qcow2", size_mb=20480)
+node(action="set", node_name="ops1", hdb_disk_image="data.qcow2")
+node(action="idlepc_auto", node_name="R7")                     # Dynamips: find and save idle-pc
+```
+
+- `duplicate` copies settings, files and disks of a stopped node (GNS3 refuses a running one). A disk slot that names a `disk_create` disk must be cleared first (`hdb_disk_image=""`), then set again on both nodes: the copy gets its own copy of the file.
+- `disk_create` / `disk_extend` / `disk_delete` act on disks in a Qemu node's own folder (`disk` = file name, formats qcow2/qcow/vpc/vdi/raw; `disk_extend` adds `size_mb`). GNS3 looks for a disk name in the images folder first, so pick a name no image has. `disk_delete` is a dry run unless `confirm=True`.
+- `idlepc` lists GNS3's Idle-PC proposals (it sets the router's idle-pc to 0x0 to measure and starts a stopped router); `idlepc_auto` picks GNS3's best and saves it on the node.
+
 ## Links
 
 ```python
@@ -94,6 +125,21 @@ link(action="batch", connections=[
 ```
 
 A port name in `adapter_*` fixes adapter and port (`port_*` ignored); with numbers the link uses (`adapter_*`, `port_*`) - switches keep all ports on adapter 0. Names are case-sensitive. Operations are checked and run in order: a `disconnect` frees its ports for a later `connect` in the same batch, and two connects on one port are refused before anything changes.
+
+One link, by `link_id` or by `node_a` + `node_b` (when one link joins them):
+
+```python
+link(action="get", node_a="R1", node_b="R2")                 # ends, filters, capture, filters on offer
+link(action="filters", node_a="R1", node_b="R2", filters={"delay": [100, 10], "packet_loss": [5]})
+link(action="filters", node_a="R1", node_b="R2", filters={})  # remove all (3.0: new link_id)
+link(action="suspend", link_id="<id>")                        # link stays, no traffic; resume undoes
+link(action="capture_start", node_a="R1", node_b="R2")
+link(action="capture_save", node_a="R1", node_b="R2", options={"duration": 10})  # -> pcap file
+link(action="capture_stop", node_a="R1", node_b="R2")
+```
+
+- `filters` replaces the whole set and is checked against what the link can run (`get` lists it): `delay` [ms, jitter], `packet_loss` [%], `corrupt` [%], `frequency_drop` [n], `bpf` ["expression"]. A link between switches/hubs only cannot run filters.
+- A capture needs a running node on the link and ends when a node of the link stops. GNS3 streams it only while it runs: `capture_save` before `capture_stop`. Without `duration` it saves what was captured so far (stops after `idle` s without a new packet, default 2). The file goes to the gns3-mcp machine like `export` (transfer directory; `options={"overwrite": True}` to replace).
 
 ## Console
 

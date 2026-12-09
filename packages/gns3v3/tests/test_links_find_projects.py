@@ -110,6 +110,28 @@ class TestChecks:
         assert topology.find_link(r1, topology.port("SW1", "Ethernet1")) is None
         assert link_spec(r1, sw2)["nodes"][1]["port_number"] == 2
 
+    def test_links_between_two_nodes_by_name(self) -> None:
+        second = {
+            "link_id": "L2",
+            "nodes": [
+                {"node_id": "id-sw", "adapter_number": 0, "port_number": 3},
+                {"node_id": "id-r1", "adapter_number": 1, "port_number": 0},
+            ],
+        }
+        to_cloud = {
+            "link_id": "L3",
+            "nodes": [
+                {"node_id": "id-sw", "adapter_number": 0, "port_number": 0},
+                {"node_id": "id-cloud", "adapter_number": 0, "port_number": 0},
+            ],
+        }
+        topology = Topology(NODES, [*LINKS, second, to_cloud])
+        assert [link["link_id"] for link in topology.links_between("SW1", "R1")] == ["L1", "L2"]
+        assert topology.links_between("Cloud1", "R1") == []
+        with pytest.raises(GNS3LinkError) as info:
+            topology.links_between("R1", "R9")
+        assert info.value.reason == GNS3LinkError.NODE_NOT_FOUND
+
 
 class TestPlannedChanges:
     """apply_connect / apply_disconnect: a list of changes checked in order"""

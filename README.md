@@ -140,10 +140,11 @@ The `.mcpb` is an [MCP Bundle](https://github.com/modelcontextprotocol/mcpb) (ma
 | Tool | Actions / purpose |
 |------|-------------------|
 | `gns3_connection` | `check`, `retry`, `reconnect` |
-| `project` | `list`, `open`, `create`, `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` (delete/restore need `confirm=True`) |
+| `project` | `list`, `open`, `create`, `close`, `delete`, `get`, `update`, `duplicate`, `export`, `import`, `load`, `snapshot_list`, `snapshot_create`, `snapshot_delete`, `snapshot_restore` (delete/restore need `confirm=True`), `stats`, `lock`, `unlock`, `start_nodes`, `stop_nodes` / `suspend_nodes` / `reload_nodes` (need `confirm=True`) |
 | `template` | `list`, `get`, `create`, `update`, `delete`, `duplicate`; disk images `image_list`, `image_upload`, `image_create`, `image_delete`, `image_prune` (deletes need `confirm=True`) |
-| `node` | `list`, `create`, `delete` (pattern deletes need `confirm=True`), `set` (properties and start/stop/suspend/reload/restart) |
-| `link` | `list`, `batch` (connect / disconnect) |
+| `compute` | `list`, `get`, `create`, `update`, `delete` (needs `confirm=True`), `connect`; `docker_images`, `virtualbox_vms`, `vmware_vms` |
+| `node` | `list`, `create`, `delete` (pattern deletes need `confirm=True`), `set` (properties and start/stop/suspend/reload/restart), `duplicate`, `isolate`, `unisolate`, `console_reset`, `disk_create`, `disk_extend`, `disk_delete` (needs `confirm=True`), `idlepc`, `idlepc_auto` |
+| `link` | `list`, `batch` (connect / disconnect); one link: `get`, `filters`, `suspend`, `resume`, `capture_start`, `capture_stop`, `capture_save` (pcap to the gns3-mcp host) |
 | `drawing` | `list`, `create`, `update`, `delete`, `batch` |
 | `console` | batch of `send`, `send_and_wait`, `read`, `keystroke` |
 | `ssh` | batch of `configure`, `command`, `read`, `disconnect` |
