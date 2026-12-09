@@ -10,12 +10,14 @@ MCP server providing programmatic access to GNS3 network simulation labs. Includ
 - Console management for device interaction
 - GNS3 v3 API client with JWT authentication
 
-## Current Version: v0.63.2 (MCP Server) / v0.5.0 (gns3v3) / v0.3.0 (SSH Proxy)
+## Current Version: v0.63.3 (MCP Server) / v0.6.0 (gns3v3) / v0.3.0 (SSH Proxy)
 
-**Latest Release:** v0.63.2 - `format="json"` honoured by node/project/template/session/proxy lists (GM-128)
+**Latest Release:** v0.63.3 - `image_create` formats GNS3 can list (GM-130) + gns3v3 0.6.0 (GM-116 part 1)
 **SSH Proxy:** v0.3.0 - Multi-Service Architecture (TFTP server, HTTP reverse proxy, HTTP client)
 
-### Recent Changes (v0.26.0 - v0.63.2)
+### Recent Changes (v0.26.0 - v0.63.3)
+
+**v0.63.3** - GM-130 + gns3v3 0.6.0 (GM-116 part 1, library only, no new MCP actions). GM-130: GNS3 3.0.6 `POST /images/qemu` lists only qcow/qcow2/vmdk headers: vpc/vdi/raw are created, answered 500 and left on disk unlisted (undeletable via API); vmdk = "vdmk", rejected by qemu-img; qcow races GNS3's image folder watcher (500 "Database error", image listed). gns3v3 `create_qemu_image`: GNS3Error for vmdk/vdmk, `require("qemu_image_formats")` (3.1) for vpc/vdi/raw, 5xx -> `get_image` read back. MCP `QEMU_DISK_FORMATS` qcow2/qcow/vpc/vdi/raw, vmdk refused up front, `GNS3UnsupportedError` worded. Root floor `gns3v3>=0.6.0`. gns3v3 0.6.0: project stats/lock, `*_all_nodes` (600 s), console resets, `duplicate_node` (stopped node; PC2 -> PC3), node links, isolate/unisolate, Qemu node disks, idle-PC (300 s), `update_link`, filters (`check_link_filters`, `normalize_link_filters`, reasons `filters_not_supported`/`unknown_filter`/`bad_filter_value`), suspend/resume, reset, iface, captures (`gns3v3.capture`: `download_capture` -> `SavedCapture`, whole pcap packets, stops on duration/idle/max_bytes/capture end). GNS3 3.0 bugs worked around (FEATURES `link_filters_clear`): an empty filter set never reaches the compute (removed filters keep running; resume of a link without filters leaves it dead) -> `set_link_filters({})`, `resume_link`, `unisolate_node` call `recreate_link` (delete + create, NEW link_id). GNS3 `reset_link` drops the link from its ports/nodes in the controller until project reopen: avoid. The session's `gns3` MCP is `uvx gns3-mcp@latest` (PyPI), not the service: new MCP code is tried end-to-end only after release
 
 **v0.63.2** - GM-128: `query_resource` never passed `format` on, so `node list`/`project list` (both route through `tools/resource_tools.py` -> `query_resource`) and table resources answered tables for `format="json"`. `ResourceManager.get_resource(uri, format)` passes `format` to handlers whose signature has it (`inspect.signature`; `?format=` in the URI wins via `setdefault`, dropped for handlers without it); `format_table(data, columns, format)` in project_resources + session_resources returns `json.dumps(data)` for json (all fields of the summaries; `[]` when empty). Handlers with format: list_projects, list_nodes, list_templates, list_console_sessions, list_ssh_sessions, get_proxy_registry, list_proxy_sessions. links:// and drawings:// are JSON only: `link`/`drawing` `format` described as not used. `tools/project_tools.list_projects_impl` is unused (main.py imports `resource_tools.list_projects`). Guards `tests/unit/test_resource_format.py` (incl. AST: every `format_table(` call passes `format=`)
 

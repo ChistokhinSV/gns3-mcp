@@ -11,6 +11,8 @@ links, templates, images, drawings and files on a GNS3 3.0 or 3.1 server.
   read back, wait for a node status, port names and link checks, lookups by name
 - project export and import, image upload and file download streamed to and from disk, with
   progress
+- link filters (delay, loss, corruption, BPF) checked before they are sent, and a link's live
+  packet capture saved to a pcap file
 - typed (`py.typed`); one dependency: httpx
 
 It is the client the [gns3-mcp](https://pypi.org/project/gns3-mcp/) server uses, published on
@@ -77,10 +79,11 @@ AsyncGNS3Client(
 
 | Area | Methods |
 |---|---|
-| Projects | `get_projects`, `get_project`, `create_project`, `update_project`, `open_project`, `close_project`, `delete_project`, `load_project`, `duplicate_project`, `export_project`, `import_project`, `get_project_file`, `write_project_file`, `download_project_file` |
+| Projects | `get_projects`, `get_project`, `create_project`, `update_project`, `open_project`, `close_project`, `delete_project`, `load_project`, `duplicate_project`, `export_project`, `import_project`, `get_project_file`, `write_project_file`, `download_project_file`, `get_project_stats`, `is_project_locked`, `lock_project`, `unlock_project` |
 | Snapshots | `get_snapshots`, `create_snapshot`, `restore_snapshot`, `delete_snapshot`, `find_snapshot` |
-| Nodes | `get_nodes`, `get_node`, `create_node_from_template`, `update_node`, `delete_node`, `start_node`, `stop_node`, `suspend_node`, `reload_node`, `get_node_file`, `write_node_file` |
-| Links | `get_links`, `get_link`, `create_link`, `delete_link` |
+| Nodes | `get_nodes`, `get_node`, `create_node_from_template`, `update_node`, `delete_node`, `start_node`, `stop_node`, `suspend_node`, `reload_node`, `start_all_nodes`, `stop_all_nodes`, `suspend_all_nodes`, `reload_all_nodes`, `duplicate_node`, `get_node_links`, `isolate_node`, `unisolate_node`, `reset_node_console`, `reset_all_consoles`, `get_node_file`, `write_node_file`, `create_node_disk_image`, `extend_node_disk_image`, `delete_node_disk_image`, `get_idlepc_proposals`, `get_auto_idlepc` |
+| Links | `get_links`, `get_link`, `create_link`, `update_link`, `delete_link`, `get_available_link_filters`, `set_link_filters`, `suspend_link`, `resume_link`, `reset_link`, `recreate_link`, `get_link_iface` |
+| Captures | `start_capture`, `stop_capture`, `download_capture` |
 | Templates | `get_templates`, `get_template`, `create_template`, `update_template`, `delete_template`, `duplicate_template` |
 | Images | `get_images`, `get_image`, `upload_image`, `create_qemu_image`, `delete_image`, `prune_images`, `install_images` |
 | Drawings | `get_drawings`, `create_drawing`, `update_drawing`, `delete_drawing`, `get_symbol_raw` |
@@ -175,11 +178,44 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 | Module | What it has |
 |---|---|
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
-| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link` |
+| `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link`; filters: `check_link_filters`, `normalize_link_filters`, `set_link_filters`; `recreate_link`, `resume_link`, `unisolate_node` (GNS3 3.0 workarounds) |
 | `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot` |
 | `gns3v3.images` | `template_image_refs` (a template's image settings; Docker image names left out), `image_matches` (file name, relative or server path), `templates_using_image`, `unused_images` (what `prune_images` deletes; nodes may still use them), `find_image`, `find_templates_using_image`, `find_unused_images`, `TEMPLATE_IMAGE_FIELDS` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
+| `gns3v3.capture` | `save_capture` (a live capture stream to a file, whole packets, until a duration, idle time or size limit), `SavedCapture`, `PcapCutter`, `CAPTURE_TIMEOUT` |
 | `gns3v3.transfer` | `iter_source` (a file or bytes in chunks), `save_response` (a streamed answer to a file), `ProgressCallback`, `TRANSFER_TIMEOUT`, `CHUNK_SIZE` |
+
+### Link filters and captures
+
+Filters run on a link with at least one VPCS, Qemu, Docker, IOU, Dynamips, VMware,
+VirtualBox, cloud or NAT end; switch-to-switch links have none. `set_link_filters` checks the
+set against the link's available filters first and raises `GNS3LinkError` instead of sending
+values GNS3 would store but not apply. `{}` removes them all.
+
+```python
+await gns3.set_link_filters(project_id, link_id, {
+    "delay": [50, 5],          # latency ms, jitter ms
+    "packet_loss": [10],       # percent
+    "bpf": ["icmp"],           # drops what matches
+})
+link = await gns3.set_link_filters(project_id, link_id, {})
+link_id = link["link_id"]      # new on GNS3 3.0, see below
+
+# A capture needs a running node on the link; GNS3 streams it as long as it runs
+await gns3.start_capture(project_id, link_id, "uplink.pcap")
+saved = await gns3.download_capture(project_id, link_id, "uplink.pcap", duration=30, idle=5)
+print(saved.packets, saved.ended)   # "duration", "idle", "max_bytes" or "capture_stopped"
+await gns3.stop_capture(project_id, link_id)
+```
+
+The file holds whole packets only, so Wireshark opens it without a "cut short" warning.
+
+GNS3 3.0 computes ignore an empty filter set: removed filters keep running, and a suspended
+link without filters stays dead after GNS3 resumes it (fixed in 3.1). On 3.0,
+`set_link_filters(..., {})`, `resume_link` and `unisolate_node` delete the link and create it
+again between the same ports (`recreate_link`): it gets a new link_id, and a capture on it
+ends. Avoid `reset_link` on 3.0.6: afterwards GNS3 no longer counts the link on its ports and
+nodes until the project is opened again.
 
 ### Errors
 

@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.6.0
+
+Link filters, packet capture, bulk node actions and more node and project endpoints (GM-116,
+part 1). Tested against GNS3 3.0.6.
+
+- Link filters: `get_available_link_filters`, `set_link_filters(filters, check=True)`.
+  `gns3v3.links.check_link_filters` checks a set against the link's available filters (types,
+  value count, integer ranges with units) and raises `GNS3LinkError` with the new reasons
+  `filters_not_supported`, `unknown_filter`, `bad_filter_value`; `normalize_link_filters`
+  gives the form GNS3 stores (a filter whose first value is 0 or "" is off). BPF drops the
+  packets that match
+- Links: `update_link`, `suspend_link`, `resume_link`, `reset_link`, `recreate_link`,
+  `get_link_iface` (Cloud/NAT links; 409 for others)
+- GNS3 3.0 workarounds (FEATURES `link_filters_clear`, 3.1): 3.0 computes ignore an empty
+  filter set, so removed filters keep running, also after the nodes restart; and GNS3 resumes a
+  link by sending its filters, so a link without filters stays dead after suspend or isolate.
+  On 3.0, `set_link_filters(..., {})`, `resume_link` and `unisolate_node` therefore delete the
+  link and create it again (`recreate_link`: same ports, suspension, style and labels; new
+  link_id; a capture on it ends). GNS3's own `reset_link` does not help: after it the
+  controller no longer counts the link on its ports and nodes until the project is opened
+  again (ports look free, `get_node_links` skips it, a node stop no longer ends its capture)
+- Packet capture: `start_capture(capture_file_name, data_link_type)`, `stop_capture`,
+  `download_capture(dest, duration=, idle=, max_bytes=, progress=)` -> `SavedCapture(path,
+  bytes, packets, ended)`. GNS3 streams a running capture without end, so `gns3v3.capture`
+  stops at the first limit reached (`ended`: `capture_stopped`, `duration`, `idle`,
+  `max_bytes`) and writes whole pcap packets only, through `<dest>.part`. A capture needs a
+  running node on the link, ends when an end node stops or reloads, and its file stays empty
+  until the first packet
+- Nodes: `start_all_nodes`, `stop_all_nodes` (switches keep running), `suspend_all_nodes`,
+  `reload_all_nodes` (starts stopped nodes too), 600 s read timeout; `reset_all_consoles`,
+  `reset_node_console`; `duplicate_node(x, y, z=0, name=None)` (node stopped; GNS3 names the
+  copy PC2 -> PC3, gives it a new console port and copies its files); `get_node_links`,
+  `isolate_node`, `unisolate_node` (returns the node's links)
+- Qemu node disks: `create_node_disk_image(disk_name, format, size)` (MB),
+  `extend_node_disk_image(extend)` (MB), `delete_node_disk_image`. GNS3 3.0.6 and 3.1 cannot
+  make vmdk: they send qemu-img the format "vdmk" (node route 409, images route 500); raw,
+  qcow2, vdi and vpc work
+- Dynamips idle-PC: `get_idlepc_proposals` (`"0x60630d30 [69]"`: set the hex part),
+  `get_auto_idlepc`, 300 s read timeout (about 20 s on the lab)
+- Projects: `get_project_stats` (nodes, links, drawings, snapshots), `is_project_locked`,
+  `lock_project`, `unlock_project`
+
 ## 0.5.0
 
 Helpers for the gns3-mcp template and image actions (GM-124). Tested against GNS3 3.0.6.

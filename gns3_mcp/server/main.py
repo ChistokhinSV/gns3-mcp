@@ -1182,7 +1182,8 @@ async def template(
     options: Annotated[
         Dict[str, Any] | None,
         "'delete': prune_images; 'image_upload': install_appliances; 'image_create': format "
-        "(qcow2 default, qcow, vpc, vdi, vmdk) and qemu-img options (preallocation, "
+        "(qcow2 default, qcow; vpc, vdi, raw on GNS3 3.1; no vmdk) and qemu-img options "
+        "(preallocation, "
         "cluster_size, ...)",
     ] = None,
     format: Annotated[

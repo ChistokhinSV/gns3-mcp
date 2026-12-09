@@ -100,6 +100,11 @@ class GNS3LinkError(GNS3Error):
     NO_SUCH_PORT = "no_such_port"
     PORT_IN_USE = "port_in_use"
     LINK_NOT_FOUND = "link_not_found"
+    # Link filters (gns3v3.links.check_link_filters): identifier = the filter type,
+    # available_names = the filter types the link offers
+    FILTERS_NOT_SUPPORTED = "filters_not_supported"
+    UNKNOWN_FILTER = "unknown_filter"
+    BAD_FILTER_VALUE = "bad_filter_value"
 
     def __init__(
         self,

@@ -24,6 +24,11 @@ FEATURES: dict[str, tuple[int, int]] = {
     "project_distribution": (3, 1),  # /projects/{id}/distribute, /distributions
     "project_discard": (3, 1),  # /projects/{id}/discard, /restore, /unfreeze
     "snapshot_description": (3, 1),  # PUT /projects/{id}/snapshots/{id}
+    # Emptying a link's filters reaches the compute (3.0 computes keep the old filters)
+    "link_filters_clear": (3, 1),
+    # Blank Qemu images in vpc, vdi or raw format (POST /images/qemu); 3.0 lists only images
+    # with a qcow or vmdk header: it creates the file, answers 500 and leaves it unlisted
+    "qemu_image_formats": (3, 1),
 }
 
 _VERSION_RE = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?(.*?)\s*$")

@@ -6,6 +6,19 @@ from one node list and one link list, so a whole batch of changes can be checked
 it is sent: apply_connect / apply_disconnect check one change against the state the changes
 before it leave, then record it. Switches and hubs have all their ports on adapter 0; the port
 number picks one.
+
+Link filters (delay, packet loss, corruption, frequency drop, BPF) run on one end of a link
+that GNS3 can filter on (VPCS, Qemu, Docker, IOU, Dynamips, VMware, VirtualBox, cloud, NAT).
+GNS3 lists them per link (GET .../available_filters, empty when neither end can filter); a
+link's filters are {type: [values]}, the values in the order of the filter's parameters.
+check_link_filters checks a filter set against that list, normalize_link_filters gives the
+form GNS3 stores (so a link's "filters" can be compared with a wanted set). The BPF filter
+drops the packets that match its expression; a capture on the link sees what is left.
+
+GNS3 3.0 computes ignore an empty filter set, and GNS3 resumes a suspended link by sending
+its filters; its link reset loses the link's place on its ports. So on 3.0, removing the last
+filter (set_link_filters) and resuming a link without filters (resume_link, unisolate_node)
+delete the link and create it again between the same ports (recreate_link, new link_id).
 """
 
 from __future__ import annotations
@@ -364,3 +377,215 @@ async def find_link(
     return topology.find_link(
         topology.port_by_spec(node_a, port_a), topology.port_by_spec(node_b, port_b)
     )
+
+
+# ---- filters ---------------------------------------------------------------------------------
+
+# A filter's values: [values] in the order of its parameters, or a single value
+FilterValues = list[Any] | int | str
+
+
+def _filter_values(values: FilterValues) -> list[Any]:
+    return list(values) if isinstance(values, (list, tuple)) else [values]
+
+
+def normalize_link_filters(filters: dict[str, FilterValues]) -> dict[str, list[Any]]:
+    """The filters as GNS3 stores them (Link.update_filters in GNS3 3.0.6)
+
+    Text values lose surrounding spaces and newlines, numbers become int, and a filter whose
+    first value is 0 or "" is dropped (GNS3 treats it as off). Compare the result with a
+    link's "filters" to see whether a change is needed.
+    """
+    result: dict[str, list[Any]] = {}
+    for filter_type, values in filters.items():
+        cleaned = [
+            value.strip("\n ") if isinstance(value, str) else int(value)
+            for value in _filter_values(values)
+        ]
+        if cleaned and cleaned[0] != 0 and cleaned[0] != "":
+            result[filter_type] = cleaned
+    return result
+
+
+def _is_off(values: list[Any]) -> bool:
+    """GNS3 drops a filter whose first value is 0 or empty text"""
+    first = values[0] if values else 0
+    return first == 0 or (isinstance(first, str) and not first.strip("\n "))
+
+
+def _typed_value(filter_type: str, parameter: dict[str, Any], value: Any) -> Any:
+    """`value` as the parameter's type; GNS3LinkError BAD_FILTER_VALUE if it does not fit"""
+    name = parameter.get("name", "value")
+    if parameter.get("type") == "text":
+        if isinstance(value, str):
+            return value.strip("\n ")
+        raise _bad_filter(filter_type, f"{filter_type} {name} must be text, got {value!r}")
+    try:
+        if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+            raise ValueError
+        number = int(value)
+    except (TypeError, ValueError):
+        raise _bad_filter(
+            filter_type, f"{filter_type} {name} must be a whole number, got {value!r}"
+        ) from None
+    low, high = parameter.get("minimum"), parameter.get("maximum")
+    if (low is not None and number < low) or (high is not None and number > high):
+        unit = f" {parameter['unit']}" if parameter.get("unit") else ""
+        raise _bad_filter(
+            filter_type, f"{filter_type} {name} must be {low}..{high}{unit}, got {number}"
+        )
+    return number
+
+
+def _bad_filter(filter_type: str, message: str) -> GNS3LinkError:
+    return GNS3LinkError(GNS3LinkError.BAD_FILTER_VALUE, message, identifier=filter_type)
+
+
+def check_link_filters(
+    filters: dict[str, FilterValues],
+    available: list[dict[str, Any]],
+    link_id: str | None = None,
+) -> dict[str, list[Any]]:
+    """Check a filter set against the link's available filters; returns what to send
+
+    available: GET .../links/{id}/available_filters. Values become the parameter's type
+    ("100" -> 100 for a number); filters that are off (first value 0 or "") are left out.
+    A filter may have fewer values than parameters (delay without jitter). Raises
+    GNS3LinkError: FILTERS_NOT_SUPPORTED when the link offers no filters but some are asked
+    for (GNS3 would store them and never apply them), UNKNOWN_FILTER for a type the link does
+    not offer, BAD_FILTER_VALUE for too many values, a value of the wrong kind or out of the
+    filter's range. An empty set (remove all filters) always passes.
+    """
+    by_type = {f["type"]: f for f in available if "type" in f}
+    wanted: dict[str, list[Any]] = {}
+    for filter_type, raw in filters.items():
+        values = _filter_values(raw)
+        if _is_off(values):
+            continue
+        if not by_type:
+            raise GNS3LinkError(
+                GNS3LinkError.FILTERS_NOT_SUPPORTED,
+                "Neither end of this link can run filters (GNS3 filters on VPCS, Qemu, Docker, "
+                "IOU, Dynamips, VMware, VirtualBox, cloud and NAT nodes)",
+                identifier=filter_type,
+                link_id=link_id,
+            )
+        spec = by_type.get(filter_type)
+        if spec is None:
+            raise GNS3LinkError(
+                GNS3LinkError.UNKNOWN_FILTER,
+                f"Unknown link filter '{filter_type}'. Available: {', '.join(sorted(by_type))}",
+                identifier=filter_type,
+                link_id=link_id,
+                available_names=sorted(by_type),
+            )
+        parameters = spec.get("parameters", [])
+        try:
+            if len(values) > len(parameters):
+                names = ", ".join(p.get("name", "?") for p in parameters)
+                raise _bad_filter(
+                    filter_type,
+                    f"{filter_type} takes {len(parameters)} value(s) ({names}), got {len(values)}",
+                )
+            wanted[filter_type] = [
+                _typed_value(filter_type, parameter, value)
+                for parameter, value in zip(parameters, values, strict=False)
+            ]
+        except GNS3LinkError as exc:
+            exc.link_id = link_id
+            exc.available_names = sorted(by_type)
+            raise
+    return wanted
+
+
+async def recreate_link(
+    client: AsyncGNS3Client, project_id: str, link: dict[str, Any]
+) -> dict[str, Any]:
+    """Delete the link and create it again between the same ports; returns the new link
+
+    Keeps its suspension, style and label positions; filters and a capture are not carried
+    over. The new link has a new link_id.
+    """
+    spec: dict[str, Any] = {
+        "nodes": [
+            {
+                key: end[key]
+                for key in ("node_id", "adapter_number", "port_number", "label")
+                if key in end
+            }
+            for end in link.get("nodes", [])
+        ]
+    }
+    if link.get("suspend"):
+        spec["suspend"] = True
+    if link.get("link_style"):
+        spec["link_style"] = link["link_style"]
+    if link.get("capturing"):
+        await client.stop_capture(project_id, link["link_id"])
+    await client.delete_link(project_id, link["link_id"])
+    return await client.create_link(project_id, spec)
+
+
+async def set_link_filters(
+    client: AsyncGNS3Client,
+    project_id: str,
+    link_id: str,
+    filters: dict[str, FilterValues],
+    check: bool = True,
+) -> dict[str, Any]:
+    """Replace the link's filters with `filters` ({} removes them all); returns the link
+
+    check: compare with the link's available filters first (one more GET) and raise
+    GNS3LinkError instead of sending a set GNS3 would store but not apply.
+
+    GNS3 3.0 computes ignore an empty filter set: the controller shows none, but the old
+    filters keep running, also after the nodes restart (fixed in 3.1). Its link reset does
+    not help either (see AsyncGNS3Client.reset_link). So on 3.0, removing all filters of a
+    link that has some deletes the link and creates it again between the same ports
+    (recreate_link): the returned link has a new link_id, and a capture on it ends.
+    """
+    if check:
+        available = await client.get_available_link_filters(project_id, link_id)
+        wanted = check_link_filters(filters, available, link_id)
+    else:
+        wanted = normalize_link_filters(filters)
+    if wanted:
+        return await client.update_link(project_id, link_id, {"filters": wanted})
+    link = await client.get_link(project_id, link_id)
+    if not link.get("filters") or await client.supports("link_filters_clear"):
+        return await client.update_link(project_id, link_id, {"filters": {}})
+    return await recreate_link(client, project_id, link)
+
+
+async def resume_link(client: AsyncGNS3Client, project_id: str, link_id: str) -> dict[str, Any]:
+    """Resume a suspended link; returns the link
+
+    GNS3 suspends a link by giving its compute a drop-everything filter, and resumes it by
+    sending the link's own filters. On GNS3 3.0 the compute ignores an empty set, so a link
+    without filters stays dead while GNS3 reports it resumed, also after the nodes restart
+    (fixed in 3.1). On 3.0 such a link is therefore created again (recreate_link: new
+    link_id).
+    """
+    link = await client.get_link(project_id, link_id)
+    if link.get("filters") or await client.supports("link_filters_clear"):
+        return await client.update_link(project_id, link_id, {"suspend": False})
+    if not link.get("suspend"):
+        return link
+    return await recreate_link(client, project_id, {**link, "suspend": False})
+
+
+async def unisolate_node(
+    client: AsyncGNS3Client, project_id: str, node_id: str
+) -> list[dict[str, Any]]:
+    """Resume every suspended link of the node; returns the node's links afterwards
+
+    On GNS3 3.1 this is GNS3's own unisolate; on 3.0 each suspended link goes through
+    resume_link, because GNS3's unisolate leaves links without filters dead there.
+    """
+    if await client.supports("link_filters_clear"):
+        await client.request("POST", f"/projects/{project_id}/nodes/{node_id}/unisolate", json={})
+    else:
+        for link in await client.get_node_links(project_id, node_id):
+            if link.get("suspend"):
+                await resume_link(client, project_id, link["link_id"])
+    return await client.get_node_links(project_id, node_id)

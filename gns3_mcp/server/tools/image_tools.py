@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from gns3v3 import GNS3AmbiguousNameError
+from gns3v3 import GNS3AmbiguousNameError, GNS3UnsupportedError
 from gns3v3.images import templates_using_image, unused_images
 from models import ErrorCode
 from tools.local_files import LocalPathError, ProgressReporter, resolve_local_path
@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from gns3v3 import AsyncGNS3Client
 
 IMAGE_TYPES = ("qemu", "ios", "iou")
-QEMU_DISK_FORMATS = ("qcow2", "qcow", "vpc", "vdi", "vmdk")
+# vpc, vdi and raw need GNS3 3.1 (gns3v3 refuses them on 3.0); vmdk never works (GM-130)
+QEMU_DISK_FORMATS = ("qcow2", "qcow", "vpc", "vdi", "raw")
 
 
 def _mib(size: Any) -> float | None:
@@ -178,6 +179,13 @@ async def create_image_impl(
             code=ErrorCode.MISSING_PARAMETER.value,
             suggested='template(action="image_create", image="empty60G.qcow2", size_mb=61440)',
         )
+    if disk_format == "vmdk":
+        return _error(
+            "GNS3 cannot create vmdk disks: it asks qemu-img for the format 'vdmk', which "
+            "qemu-img rejects",
+            code=ErrorCode.INVALID_PARAMETER.value,
+            suggested="use qcow2 (default), or convert the disk with qemu-img afterwards",
+        )
     if disk_format not in QEMU_DISK_FORMATS:
         return _error(
             f"format must be one of {', '.join(QEMU_DISK_FORMATS)}",
@@ -190,10 +198,17 @@ async def create_image_impl(
         return _error(f"Images named '{image}' already exist", code="INVALID_PARAMETER")
     except Exception as e:
         return _error("Failed to list images", e, ErrorCode.GNS3_API_ERROR.value)
-    # GNS3 3.0.6 spells the VMware format "vdmk"
-    api_format = "vdmk" if disk_format == "vmdk" else disk_format
     try:
-        created = await gns3.create_qemu_image(image, api_format, int(size_mb), opts or None)
+        created = await gns3.create_qemu_image(image, disk_format, int(size_mb), opts or None)
+    except GNS3UnsupportedError as e:
+        return _error(
+            f"GNS3 {e.server_version} can create only qcow2 and qcow disks here",
+            code=ErrorCode.INVALID_PARAMETER.value,
+            details="GNS3 3.0 lists only images with a qcow or vmdk header: it would create a "
+            f"{disk_format} file and then leave it out of the image list (GNS3 3.1 takes vpc, "
+            "vdi and raw)",
+            suggested="use qcow2 (default)",
+        )
     except Exception as e:
         return _error(f"Failed to create image '{image}'", e)
     return json.dumps(

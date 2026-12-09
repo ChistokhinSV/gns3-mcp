@@ -659,7 +659,7 @@ wheels = [
 
 [[package]]
 name = "gns3-mcp"
-version = "0.63.2"
+version = "0.63.3"
 source = { editable = "." }
 dependencies = [
     { name = "cairosvg" },
@@ -711,7 +711,7 @@ provides-extras = ["dev", "http"]
 
 [[package]]
 name = "gns3v3"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/gns3v3" }
 dependencies = [
     { name = "httpx" },

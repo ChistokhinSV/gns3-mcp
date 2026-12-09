@@ -5,6 +5,23 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.3] - 2026-12-09 - Disk Image Formats GNS3 Can Make
+
+### Fixed
+- **`template(action="image_create")` no longer leaves files GNS3 does not list** (GM-130):
+  GNS3 3.0 lists only images with a qcow or vmdk header. For vpc and vdi it created the file,
+  answered with an error and left it out of `image_list` (no way to delete it through the
+  API). On 3.0 only `qcow2` (default) and `qcow` are made now; `vpc`, `vdi` and `raw` need
+  GNS3 3.1. `vmdk` is refused on every version: GNS3 asks qemu-img for the format "vdmk",
+  which it rejects. A `qcow` disk that GNS3 made but answered with an error for (its image
+  folder watcher listed it first) is reported as created.
+
+### Changed
+- gns3v3 0.6.0 (GM-116, part 1), root floor `gns3v3>=0.6.0`: link filters checked before they
+  are sent, suspend/resume, packet capture saved to a pcap file, bulk node actions,
+  duplicate, isolate, Qemu node disks, Dynamips idle-PC, project stats and lock. No new MCP
+  actions yet.
+
 ## [0.63.2] - 2026-12-09 - JSON Output for Lists
 
 ### Fixed

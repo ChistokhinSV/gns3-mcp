@@ -18,13 +18,14 @@ from typing import Any
 
 import httpx
 
+from . import capture as _capture
 from . import drawings as _drawings
 from . import find as _find
 from . import images as _images
 from . import links as _links
 from . import nodes as _nodes
 from . import transfer as _transfer
-from .errors import GNS3UnsupportedError, api_error
+from .errors import GNS3APIError, GNS3Error, GNS3NotFoundError, GNS3UnsupportedError, api_error
 from .transfer import TRANSFER_TIMEOUT, ProgressCallback, UploadSource
 from .version import ServerVersion, required_version
 
@@ -32,6 +33,13 @@ logger = logging.getLogger(__name__)
 
 API_PREFIX = "/v3"
 DEFAULT_TIMEOUT = 30.0
+
+# Seconds to wait for whole-project node actions and node copies: GNS3 works through the nodes
+# three at a time and answers when all are done
+BULK_TIMEOUT = 600.0
+
+# Dynamips Idle-PC calculations: GNS3 itself allows 240 s
+IDLEPC_TIMEOUT = 300.0
 
 # httpx's "not given" marker, so timeout=None can still mean "no timeout"
 USE_CLIENT_DEFAULT: Any = httpx.USE_CLIENT_DEFAULT
@@ -609,6 +617,27 @@ class AsyncGNS3Client:
             "POST", f"/projects/{project_id}/files/{_quote_path(file_path)}", content=content
         )
 
+    async def get_project_stats(self, project_id: str) -> dict[str, Any]:
+        """GET /v3/projects/{id}/stats - {"nodes", "links", "drawings", "snapshots"} counts"""
+        result: dict[str, Any] = await self.call("GET", f"/projects/{project_id}/stats")
+        return result
+
+    async def is_project_locked(self, project_id: str) -> bool:
+        """GET /v3/projects/{id}/locked - True when every node and drawing is locked
+
+        A project without nodes and drawings counts as locked.
+        """
+        return bool(await self.call("GET", f"/projects/{project_id}/locked"))
+
+    async def lock_project(self, project_id: str) -> None:
+        """POST /v3/projects/{id}/lock - lock every node and drawing (none can be moved or
+        deleted until unlocked)"""
+        await self.request("POST", f"/projects/{project_id}/lock", json={})
+
+    async def unlock_project(self, project_id: str) -> None:
+        """POST /v3/projects/{id}/unlock - unlock every node and drawing"""
+        await self.request("POST", f"/projects/{project_id}/unlock", json={})
+
     # ---- nodes ----------------------------------------------------------------------------
 
     async def get_nodes(self, project_id: str) -> list[dict[str, Any]]:
@@ -724,6 +753,172 @@ class AsyncGNS3Client:
             headers={"Content-Type": content_type},
         )
 
+    async def _all_nodes_action(self, project_id: str, action: str, timeout: float | None) -> None:
+        await self.request(
+            "POST",
+            f"/projects/{project_id}/nodes/{action}",
+            json={},
+            timeout=httpx.Timeout(DEFAULT_TIMEOUT, read=timeout),
+        )
+
+    async def start_all_nodes(self, project_id: str, timeout: float | None = BULK_TIMEOUT) -> None:
+        """POST /v3/projects/{id}/nodes/start - start every node of the project
+
+        GNS3 starts them three at a time and answers when all are done. If some fail it
+        still tries the rest, then reports one of the failures only: read the nodes back to
+        see which ones run. timeout: seconds to wait for the answer (None = no limit).
+        """
+        await self._all_nodes_action(project_id, "start", timeout)
+
+    async def stop_all_nodes(self, project_id: str, timeout: float | None = BULK_TIMEOUT) -> None:
+        """POST /v3/projects/{id}/nodes/stop - stop every node (three at a time, as start);
+        switches and hubs keep running"""
+        await self._all_nodes_action(project_id, "stop", timeout)
+
+    async def suspend_all_nodes(
+        self, project_id: str, timeout: float | None = BULK_TIMEOUT
+    ) -> None:
+        """POST /v3/projects/{id}/nodes/suspend - suspend every node that supports it
+
+        The others (VPCS, switches) keep running without an error.
+        """
+        await self._all_nodes_action(project_id, "suspend", timeout)
+
+    async def reload_all_nodes(self, project_id: str, timeout: float | None = BULK_TIMEOUT) -> None:
+        """POST /v3/projects/{id}/nodes/reload - stop every node, then start every node
+
+        Nodes that were stopped before are started too (GNS3 3.0.6).
+        """
+        await self._all_nodes_action(project_id, "reload", timeout)
+
+    async def reset_all_consoles(self, project_id: str) -> None:
+        """POST /v3/projects/{id}/nodes/console/reset - reset the console of every node"""
+        await self.request("POST", f"/projects/{project_id}/nodes/console/reset", json={})
+
+    async def reset_node_console(self, project_id: str, node_id: str) -> None:
+        """POST /v3/projects/{id}/nodes/{node_id}/console/reset - drop the console's
+        connections and start it again (a console nobody can connect to any more)"""
+        await self.request("POST", f"/projects/{project_id}/nodes/{node_id}/console/reset", json={})
+
+    async def duplicate_node(
+        self,
+        project_id: str,
+        node_id: str,
+        x: int,
+        y: int,
+        z: int = 0,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/nodes/{node_id}/duplicate - a copy of the node at (x, y)
+
+        The copy gets the node's settings, files and disks, a new console port and the next
+        free name GNS3 derives from the original's (PC2 -> PC3); name: rename it right away
+        (one more PUT). The node must be stopped (switches and hubs need not): GNS3 answers
+        409 for a running node and for types it cannot copy. Returns the new node.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST",
+            f"/projects/{project_id}/nodes/{node_id}/duplicate",
+            json={"x": x, "y": y, "z": z},
+            timeout=httpx.Timeout(DEFAULT_TIMEOUT, read=BULK_TIMEOUT),
+        )
+        if name is not None and result.get("name") != name:
+            result = await self.update_node(project_id, result["node_id"], {"name": name})
+        return result
+
+    async def get_node_links(self, project_id: str, node_id: str) -> list[dict[str, Any]]:
+        """GET /v3/projects/{id}/nodes/{node_id}/links - the links connected to the node"""
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/projects/{project_id}/nodes/{node_id}/links"
+        )
+        return result
+
+    async def isolate_node(self, project_id: str, node_id: str) -> None:
+        """POST /v3/projects/{id}/nodes/{node_id}/isolate - suspend every link of the node
+
+        The node keeps running; its links carry no traffic until unisolate_node (or
+        resume_link on each).
+        """
+        await self.request("POST", f"/projects/{project_id}/nodes/{node_id}/isolate", json={})
+
+    async def unisolate_node(self, project_id: str, node_id: str) -> list[dict[str, Any]]:
+        """Resume every suspended link of the node; returns the node's links afterwards
+
+        Links that were suspended before isolate_node are resumed too. On GNS3 3.0 a link
+        without filters is created again to really resume it (new link_id): see
+        gns3v3.links.unisolate_node.
+        """
+        return await _links.unisolate_node(self, project_id, node_id)
+
+    async def create_node_disk_image(
+        self,
+        project_id: str,
+        node_id: str,
+        disk_name: str,
+        format: str,
+        size: int,
+        options: dict[str, Any] | None = None,
+    ) -> None:
+        """POST /v3/projects/{id}/nodes/{node_id}/qemu/disk_image/{disk_name}
+
+        A new empty disk image in the Qemu node's own folder; attach it with update_node
+        (e.g. {"properties": {"hdb_disk_image": disk_name}}). format: "qcow2", "qcow", "vpc",
+        "vdi" or "raw"; vmdk cannot be made (GNS3 3.0 and 3.1 accept only the spelling
+        "vdmk", which qemu-img rejects). size: in megabytes. options as for
+        create_qemu_image. GNS3 refuses a name that exists (409), and nodes that are not
+        Qemu (400).
+        """
+        payload: dict[str, Any] = {**(options or {}), "format": format, "size": size}
+        await self.request(
+            "POST",
+            f"/projects/{project_id}/nodes/{node_id}/qemu/disk_image/{_quote_path(disk_name)}",
+            json=payload,
+        )
+
+    async def extend_node_disk_image(
+        self, project_id: str, node_id: str, disk_name: str, extend: int
+    ) -> None:
+        """PUT /v3/projects/{id}/nodes/{node_id}/qemu/disk_image/{disk_name} - grow a disk
+        image in the Qemu node's folder by `extend` megabytes (GNS3 cannot shrink one)"""
+        await self.request(
+            "PUT",
+            f"/projects/{project_id}/nodes/{node_id}/qemu/disk_image/{_quote_path(disk_name)}",
+            json={"extend": extend},
+        )
+
+    async def delete_node_disk_image(self, project_id: str, node_id: str, disk_name: str) -> None:
+        """DELETE /v3/projects/{id}/nodes/{node_id}/qemu/disk_image/{disk_name} - delete a disk
+        image from the Qemu node's folder"""
+        await self.request(
+            "DELETE",
+            f"/projects/{project_id}/nodes/{node_id}/qemu/disk_image/{_quote_path(disk_name)}",
+        )
+
+    async def get_idlepc_proposals(self, project_id: str, node_id: str) -> list[str]:
+        """GET /v3/projects/{id}/nodes/{node_id}/dynamips/idlepc_proposals
+
+        Idle-PC values for a running Dynamips router, such as "0x60630d30 [69]" (GNS3 first
+        resets its idle-pc to 0x0); set the hex part with update_node(..., {"properties":
+        {"idlepc": "0x60630d30"}}). Takes seconds to minutes.
+        """
+        result: list[str] = await self.call(
+            "GET",
+            f"/projects/{project_id}/nodes/{node_id}/dynamips/idlepc_proposals",
+            timeout=httpx.Timeout(DEFAULT_TIMEOUT, read=IDLEPC_TIMEOUT),
+        )
+        return result
+
+    async def get_auto_idlepc(self, project_id: str, node_id: str) -> str:
+        """GET /v3/projects/{id}/nodes/{node_id}/dynamips/auto_idlepc - the Idle-PC value
+        GNS3 finds best for a Dynamips router (it starts and stops the router to measure;
+        takes up to minutes)"""
+        result: dict[str, Any] = await self.call(
+            "GET",
+            f"/projects/{project_id}/nodes/{node_id}/dynamips/auto_idlepc",
+            timeout=httpx.Timeout(DEFAULT_TIMEOUT, read=IDLEPC_TIMEOUT),
+        )
+        return str(result.get("idlepc", ""))
+
     # ---- links ----------------------------------------------------------------------------
 
     async def get_links(self, project_id: str) -> list[dict[str, Any]]:
@@ -751,6 +946,149 @@ class AsyncGNS3Client:
     async def delete_link(self, project_id: str, link_id: str, timeout: float = 10.0) -> None:
         """DELETE /v3/projects/{id}/links/{link_id}"""
         await self.request("DELETE", f"/projects/{project_id}/links/{link_id}", timeout=timeout)
+
+    async def update_link(
+        self, project_id: str, link_id: str, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        """PUT /v3/projects/{id}/links/{link_id} - change "filters", "suspend", "link_style"
+        or "nodes" (label positions); returns the link
+
+        Use set_link_filters and resume_link for filters and resuming: on GNS3 3.0 removing
+        all filters, or resuming a link without filters, needs more than this PUT.
+        """
+        result: dict[str, Any] = await self.call(
+            "PUT", f"/projects/{project_id}/links/{link_id}", json=changes
+        )
+        return result
+
+    async def get_available_link_filters(
+        self, project_id: str, link_id: str
+    ) -> list[dict[str, Any]]:
+        """GET /v3/projects/{id}/links/{link_id}/available_filters
+
+        The filters the link can run: [{"type", "name", "description", "parameters": [{"name",
+        "type", "minimum", "maximum", "unit"}]}]; [] when neither end can filter.
+        """
+        result: list[dict[str, Any]] = await self.call(
+            "GET", f"/projects/{project_id}/links/{link_id}/available_filters"
+        )
+        return result
+
+    async def set_link_filters(
+        self,
+        project_id: str,
+        link_id: str,
+        filters: dict[str, _links.FilterValues],
+        check: bool = True,
+    ) -> dict[str, Any]:
+        """Replace the link's filters ({} removes all); returns the link
+
+        filters: {"delay": [latency_ms, jitter_ms], "packet_loss": [percent], "corrupt":
+        [percent], "frequency_drop": [every_nth], "bpf": ["expression"]} (BPF drops the
+        packets that match). check: compare with get_available_link_filters first; see
+        gns3v3.links.check_link_filters. On GNS3 3.0, removing all filters creates the link
+        again (new link_id): see gns3v3.links.set_link_filters.
+        """
+        return await _links.set_link_filters(self, project_id, link_id, filters, check=check)
+
+    async def suspend_link(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """Suspend the link: it stays in the topology but carries no traffic"""
+        return await self.update_link(project_id, link_id, {"suspend": True})
+
+    async def resume_link(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """Resume a suspended link; returns it
+
+        On GNS3 3.0 a link without filters is created again (new link_id), because GNS3's
+        own resume leaves it dropping every packet there: see gns3v3.links.resume_link.
+        """
+        return await _links.resume_link(self, project_id, link_id)
+
+    async def reset_link(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """POST /v3/projects/{id}/links/{link_id}/reset - delete and create the link again on
+        the compute, with its filters and suspension; returns the link
+
+        Avoid on GNS3 3.0.6 (3.1 has the same code): after a reset the controller no longer
+        counts the link on its two ports and nodes until the project is closed and opened
+        again. The ports look free, get_node_links and isolate_node skip the link, a node
+        stop no longer ends its capture, and a capture running on it breaks while GNS3 still
+        reports "capturing". gns3v3.links.recreate_link (delete + create, new link_id) has
+        none of these problems.
+        """
+        result: dict[str, Any] = await self.call(
+            "POST", f"/projects/{project_id}/links/{link_id}/reset", json={}
+        )
+        return result
+
+    async def get_link_iface(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """GET /v3/projects/{id}/links/{link_id}/iface - the host interface behind a link to a
+        cloud or NAT node (409 for other links)"""
+        result: dict[str, Any] = await self.call(
+            "GET", f"/projects/{project_id}/links/{link_id}/iface"
+        )
+        return result
+
+    async def start_capture(
+        self,
+        project_id: str,
+        link_id: str,
+        capture_file_name: str | None = None,
+        data_link_type: str = "DLT_EN10MB",
+    ) -> dict[str, Any]:
+        """POST /v3/projects/{id}/links/{link_id}/capture/start - capture the link's packets
+
+        Returns the link: "capturing", "capture_file_name" (GNS3 names it after the two ends
+        when not given) and "capture_file_path" (on the GNS3 compute). data_link_type:
+        DLT_EN10MB for Ethernet; serial links use DLT_PPP_SERIAL, DLT_C_HDLC or DLT_FRELAY,
+        ATM DLT_ATM_RFC1483. Read the packets with download_capture.
+
+        GNS3 needs a running node on the link (409 otherwise), and the capture ends when a
+        node of the link stops or reloads (GNS3 3.0.6). The file is written from the first
+        packet on: until then it is empty, even without the pcap header.
+        """
+        payload: dict[str, Any] = {"data_link_type": data_link_type}
+        if capture_file_name is not None:
+            payload["capture_file_name"] = capture_file_name
+        result: dict[str, Any] = await self.call(
+            "POST", f"/projects/{project_id}/links/{link_id}/capture/start", json=payload
+        )
+        return result
+
+    async def stop_capture(self, project_id: str, link_id: str) -> None:
+        """POST /v3/projects/{id}/links/{link_id}/capture/stop"""
+        await self.request("POST", f"/projects/{project_id}/links/{link_id}/capture/stop", json={})
+
+    async def download_capture(
+        self,
+        project_id: str,
+        link_id: str,
+        dest: str | os.PathLike[str],
+        *,
+        duration: float | None = None,
+        idle: float | None = None,
+        max_bytes: int | None = None,
+        progress: ProgressCallback | None = None,
+    ) -> _capture.SavedCapture:
+        """GET /v3/projects/{id}/links/{link_id}/capture/stream - save a running capture
+
+        GNS3 sends the capture from its start, then new packets until the capture stops.
+        duration (seconds in all), idle (seconds without a new packet: everything captured so
+        far has arrived) and max_bytes end it earlier; with none of them this waits for
+        stop_capture. Only whole packets are written (see gns3v3.capture); a capture that has
+        no packet yet gives an empty file. GNS3 answers 409 when the link is not capturing.
+        """
+        async with self.stream(
+            "GET",
+            f"/projects/{project_id}/links/{link_id}/capture/stream",
+            timeout=_capture.CAPTURE_TIMEOUT,
+        ) as response:
+            return await _capture.save_capture(
+                response,
+                dest,
+                duration=duration,
+                idle=idle,
+                max_bytes=max_bytes,
+                progress=progress,
+            )
 
     # ---- templates ------------------------------------------------------------------------
 
@@ -862,15 +1200,37 @@ class AsyncGNS3Client:
     ) -> dict[str, Any]:
         """POST /v3/images/qemu/{path} - a new empty Qemu disk image on the GNS3 server
 
-        format: "qcow2", "qcow", "vpc", "vdi" or "vdmk" (GNS3's spelling; raw is refused).
+        format: "qcow2" or "qcow"; "vpc", "vdi" and "raw" need GNS3 3.1 (FEATURES
+        qemu_image_formats), else GNS3UnsupportedError: GNS3 3.0 lists only images with a
+        qcow or vmdk header, so it would create the file, answer 500 and leave it out of
+        get_images. vmdk cannot be made (GNS3Error): GNS3 asks qemu-img for "vdmk", which it
+        rejects. A node's own disks have none of these limits (create_node_disk_image).
         size: in megabytes. options: preallocation, cluster_size, refcount_bits,
         lazy_refcounts, subformat, static, zeroed_grain, adapter_type. A bare file name goes
         to GNS3's Qemu images folder. Returns the image's details.
+
+        GNS3 3.0 can answer 500 for an image it did create: its image folder watcher lists the
+        new file first (seen with qcow). The image is read back then.
         """
+        if format in ("vmdk", "vdmk"):
+            raise GNS3Error(
+                "GNS3 cannot create vmdk images: it asks qemu-img for the format 'vdmk', "
+                "which qemu-img rejects"
+            )
+        if format not in ("qcow2", "qcow"):
+            await self.require("qemu_image_formats")
         payload: dict[str, Any] = {**(options or {}), "format": format, "size": size}
-        result: dict[str, Any] = await self.call(
-            "POST", f"/images/qemu/{_quote_path(image_path)}", json=payload
-        )
+        try:
+            result: dict[str, Any] = await self.call(
+                "POST", f"/images/qemu/{_quote_path(image_path)}", json=payload
+            )
+        except GNS3APIError as exc:
+            if exc.status_code < 500:
+                raise
+            try:
+                return await self.get_image(image_path)
+            except GNS3NotFoundError:
+                raise exc from None
         return result
 
     async def delete_image(self, image_path: str) -> None:
@@ -966,6 +1326,13 @@ class AsyncGNS3Client:
     async def load_topology(self, project_id: str) -> _links.Topology:
         """Nodes, links and port usage of an opened project (see gns3v3.links.Topology)"""
         return await _links.Topology.load(self, project_id)
+
+    async def recreate_link(self, project_id: str, link_id: str) -> dict[str, Any]:
+        """Delete the link and create it again between the same ports, with its suspension,
+        style and labels; returns the new link (new link_id). See gns3v3.links.recreate_link"""
+        return await _links.recreate_link(
+            self, project_id, await self.get_link(project_id, link_id)
+        )
 
     async def find_link(
         self,

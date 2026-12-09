@@ -3,12 +3,14 @@
 AsyncGNS3Client for async code, GNS3Client for synchronous code (Ansible modules, scripts).
 GNS3 knowledge beyond single endpoints lives in submodules: gns3v3.nodes (name patterns,
 where node settings go, checked create, waiting for a status), gns3v3.links (port names,
-port usage, checking link changes), gns3v3.find (lookup by name), gns3v3.drawings (SVG
-shapes and text, drawings by name), gns3v3.images (which templates use an image, what
-prune deletes), gns3v3.projects, gns3v3.transfer (streamed uploads and
-downloads with progress).
+port usage, checking link changes, link filters), gns3v3.find (lookup by name),
+gns3v3.drawings (SVG shapes and text, drawings by name), gns3v3.images (which templates use
+an image, what prune deletes), gns3v3.projects, gns3v3.transfer (streamed uploads and
+downloads with progress), gns3v3.capture (a link's live packet capture saved to a file,
+whole packets only).
 """
 
+from .capture import SavedCapture
 from .client import AsyncGNS3Client, ExplainTimeouts, timeout_message
 from .errors import (
     GNS3AmbiguousNameError,
@@ -29,7 +31,7 @@ from .projects import DeleteFailureHint
 from .sync import GNS3Client
 from .version import FEATURES, ServerVersion
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "FEATURES",
@@ -51,6 +53,7 @@ __all__ = [
     "GNS3UnsupportedError",
     "NodeUpdate",
     "Port",
+    "SavedCapture",
     "ServerVersion",
     "Topology",
     "__version__",

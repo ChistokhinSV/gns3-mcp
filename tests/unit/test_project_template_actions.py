@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from gns3v3 import GNS3UnsupportedError
 from gns3v3 import find as gfind
 from gns3v3 import images as gimages
 from tools import local_files
@@ -379,11 +380,26 @@ async def test_prune_dry_run_then_report(gns3):
 
 
 async def test_image_create_formats(gns3):
-    await create_image_impl(gns3, "disk.vmdk", 1024, {"format": "vmdk"})
-    assert gns3.calls[-1] == ("create_qemu_image", "disk.vmdk", "vdmk", 1024, None)
-    bad = json.loads(await create_image_impl(gns3, "disk.raw", 1024, {"format": "raw"}))
+    await create_image_impl(gns3, "disk.vdi", 1024, {"format": "vdi"})
+    assert gns3.calls[-1] == ("create_qemu_image", "disk.vdi", "vdi", 1024, None)
+    calls = len(gns3.calls)
+    vmdk = json.loads(await create_image_impl(gns3, "disk.vmdk", 1024, {"format": "vmdk"}))
+    assert vmdk["error_code"] == "INVALID_PARAMETER" and "vdmk" in vmdk["error"]
+    bad = json.loads(await create_image_impl(gns3, "disk.img", 1024, {"format": "vhdx"}))
     assert bad["error_code"] == "INVALID_PARAMETER"
+    assert len(gns3.calls) == calls  # refused before asking GNS3
     assert "already exists" in await create_image_impl(gns3, "vios.qcow2", 10)
+
+
+async def test_image_create_format_gns3_3_0_cannot_list(gns3, monkeypatch):
+    async def unsupported(*args, **kwargs):
+        raise GNS3UnsupportedError("qemu_image_formats", "3.0.6", "3.1")
+
+    monkeypatch.setattr(gns3, "create_qemu_image", unsupported)
+    result = json.loads(await create_image_impl(gns3, "disk.vpc", 1024, {"format": "vpc"}))
+    assert result["error_code"] == "INVALID_PARAMETER"
+    assert result["error"] == "GNS3 3.0.6 can create only qcow2 and qcow disks here"
+    assert "3.1 takes vpc" in result["details"]
 
 
 def test_api_path_keeps_subfolders():

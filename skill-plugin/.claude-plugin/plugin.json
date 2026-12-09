@@ -1,7 +1,7 @@
 {
   "name": "gns3-lab-guide",
   "displayName": "GNS3 Lab Guide (Unofficial)",
-  "version": "0.63.2",
+  "version": "0.63.3",
   "description": "Lab workflows for GNS3 network labs: building topologies, wiring links, configuring devices over consoles and SSH, and troubleshooting. A skill only: the gns3 tools it uses come from the GNS3 Lab (Unofficial) plugin, gns3-lab, by the same author.",
   "author": {
     "name": "Sergei Chistokhin",
