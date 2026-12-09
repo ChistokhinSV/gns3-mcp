@@ -804,12 +804,17 @@ function showInstructionsPage(mainProxyUrl) {
             <h3>Option 2: Deploy Main Proxy</h3>
             <p>Run this command on your GNS3 host:</p>
             <pre class="code-block">docker run -d --name gns3-ssh-proxy \\
-  --network host --pid host \\
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \\
+  --network host \\
+  -v gns3-proxy-ubridge:/run/gns3-proxy:ro \\
   -e CONTROLLER_PASSWORD=your_password \\
-  chistokhinsv/gns3-ssh-proxy:latest</pre>
+  chistokhinsv/gns3-ssh-proxy:latest
+docker run -d --name gns3-ssh-proxy-ubridge \\
+  --pid host --network none --user 65534:65534 --read-only \\
+  --cap-drop ALL --security-opt no-new-privileges:true \\
+  -v gns3-proxy-ubridge:/run/gns3-proxy \\
+  chistokhinsv/gns3-ssh-proxy:latest python -m server.ubridge_ports</pre>
 
-            <p class="note">The main proxy needs <code>--pid host</code> to access ubridge traffic stats.</p>
+            <p class="note">The second container finds GNS3's ubridge ports for traffic stats; the proxy itself needs no <code>--pid host</code>.</p>
         </div>
     `;
     overlay.style.display = 'flex';

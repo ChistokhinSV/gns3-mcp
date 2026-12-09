@@ -5,6 +5,38 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [SSH Proxy 0.7.0] - 2026-12-09 - Least Privilege on the GNS3 Host
+
+The SSH proxy is versioned on its own (Docker Hub `chistokhinsv/gns3-ssh-proxy`); gns3-mcp
+needs no update.
+
+### Security
+- **No Docker socket, no `pid: host` on the main proxy** (GM-139). With the socket mounted and
+  `/local/execute` running as root, any proxy login was root on the GNS3 host. Lab proxies are
+  now found through the GNS3 API (started gns3-ssh-proxy Docker nodes of opened projects, with
+  the proxy's `CONTROLLER_*` login; same `/proxy/registry` answer, `discovered_via: gns3_api`).
+  GNS3's ubridge ports for traffic widgets come from a new `gns3-ssh-proxy-ubridge` container
+  in `docker-compose.yml` (same image, `python -m server.ubridge_ports`): `pid: host`, user
+  nobody, no capabilities, no network, read-only root; it writes
+  `/run/gns3-proxy/ubridge-ports.json` to a volume the proxy mounts read-only. The proxy falls
+  back to its own `/proc` (old compose files with `pid: host` keep working)
+- **`/local/execute` runs commands as `runner`** (uid 10001), not root, with only `PATH`,
+  locale and `ANSIBLE_*` variables: commands no longer see `CONTROLLER_PASSWORD` or
+  `PROXY_API_KEY` and cannot read the proxy's process, TLS key or logs. `PROXY_EXEC_USER=root`
+  restores the old behaviour. `ping` keeps working (setuid); the entrypoint makes
+  `/opt/gns3-ssh-proxy` group `runner`, mode 3775
+
+### Fixed
+- The proxy's own GNS3 token is renewed when GNS3 answers 401 (`server/gns3_api.py`
+  `GNS3Login`): discovery and widget updates stopped once the token expired
+- A running `/local/execute` command no longer holds up every other call (it ran on the event
+  loop); a timeout kills the command's children too (its own session)
+- TFTP and nginx status always said stopped: the image has no `pgrep`; `/proc` is read instead
+- Traffic widgets find VPCS links (`VPCS-<node_id>` bridges)
+
+### Removed
+- `docker` Python package from the proxy image
+
 ## [0.65.0] - 2026-12-09 - SSH Proxy Login (SSH Proxy 0.6.0)
 
 ### Security

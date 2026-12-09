@@ -453,7 +453,7 @@ async def get_proxy_status_impl(app: "IAppContext") -> str:
 
 async def get_proxy_registry_impl(app: "IAppContext", format: str = "table") -> str:
     """
-    Get proxy registry (host proxy + discovered lab proxies via Docker API)
+    Get proxy registry (host proxy + lab proxies the main proxy finds via the GNS3 API)
 
     Resource URI: proxies://
 

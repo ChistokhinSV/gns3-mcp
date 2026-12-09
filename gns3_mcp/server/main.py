@@ -456,7 +456,7 @@ async def resource_proxy_status() -> str:
     mime_type="text/plain",
 )
 async def resource_proxy_registry() -> str:
-    """Discover lab SSH proxies via Docker API (v0.26.0 Multi-Proxy Support)
+    """Discover lab SSH proxies (main proxy asks the GNS3 API since proxy 0.7.0)
 
     Returns all discovered SSH proxy containers running inside GNS3 lab projects.
     Use the proxy_id from this list to route SSH connections through lab proxies

@@ -1,22 +1,24 @@
 services:
-  # Main proxy on GNS3 host - with Docker API discovery enabled
+  # Main proxy on the GNS3 host. Since 0.7.0 (GM-139) it has no Docker socket and no
+  # `pid: host`: lab proxies are found through the GNS3 API, and the ubridge ports for
+  # traffic widgets come from the gns3-ssh-proxy-ubridge container below.
   gns3-ssh-proxy-main:
     image: chistokhinsv/gns3-ssh-proxy:latest
     container_name: gns3-ssh-proxy-main
     network_mode: host
-    pid: host  # Required for ubridge process discovery (v0.4.1)
     restart: unless-stopped
     volumes:
-      # Mount Docker socket (read-only) for lab proxy discovery
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       # Mount directory for sharing scripts/configs with host
       - /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy
+      # ubridge ports written by gns3-ssh-proxy-ubridge (traffic widgets)
+      - ubridge-ports:/run/gns3-proxy:ro
     environment:
       # API port (default: 8022)
       - API_PORT=${API_PORT:-8022}
       # Logging level (default: INFO)
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      # GNS3 controller credentials (CONTROLLER_ prefix, GNS3 filters GNS3_*)
+      # GNS3 controller credentials (CONTROLLER_ prefix, GNS3 filters GNS3_*);
+      # also used for lab proxy discovery and widgets
       - CONTROLLER_HOST=${CONTROLLER_HOST:-localhost}
       - CONTROLLER_PORT=${CONTROLLER_PORT:-80}
       - CONTROLLER_USERNAME=${CONTROLLER_USERNAME:-admin}
@@ -25,6 +27,8 @@ services:
       # controller above), else this key as X-API-Key. Superadmins only by default.
       - PROXY_API_KEY=${PROXY_API_KEY:-}
       - PROXY_REQUIRE_SUPERADMIN=${PROXY_REQUIRE_SUPERADMIN:-true}
+      # User /local/execute commands run as (v0.7.0); `root` = the old behaviour
+      - PROXY_EXEC_USER=${PROXY_EXEC_USER:-runner}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8022/health"]
       interval: 30s
@@ -37,3 +41,27 @@ services:
           memory: 512M
         reservations:
           memory: 256M
+
+  # Finds GNS3's ubridge processes for traffic widgets (v0.7.0). It needs the host's
+  # PIDs, so it gets nothing else: user nobody, no capabilities, no network, read-only,
+  # and it runs no commands from callers. Leave it out if you use no traffic widgets.
+  gns3-ssh-proxy-ubridge:
+    image: chistokhinsv/gns3-ssh-proxy:latest
+    container_name: gns3-ssh-proxy-ubridge
+    command: ["python", "-m", "server.ubridge_ports", "--out", "/run/gns3-proxy/ubridge-ports.json"]
+    pid: host
+    network_mode: none
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - ubridge-ports:/run/gns3-proxy
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+volumes:
+  ubridge-ports:

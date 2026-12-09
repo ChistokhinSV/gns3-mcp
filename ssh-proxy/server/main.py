@@ -8,13 +8,16 @@ Provides REST API for SSH automation using Netmiko with dual storage:
 Port: 8022 (SSH-like mnemonic)
 """
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 import asyncio
 import base64
 import html
 import logging
 import os
+import pwd
+import shlex
+import signal
 import subprocess
 import time
 from contextlib import asynccontextmanager
@@ -61,7 +64,8 @@ from .models import (
 )
 from .auth import SESSION_SECONDS, AccessControl, Verdict, safe_next
 from .session_manager import SSHSessionManager
-from .docker_discovery import DockerProxyDiscovery
+from .gns3_api import GNS3Login
+from .proxy_discovery import GNS3ProxyDiscovery
 from .widget_manager import WidgetManager
 
 # ============================================================================
@@ -80,7 +84,8 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 session_manager: Optional[SSHSessionManager] = None
-proxy_discovery: Optional[DockerProxyDiscovery] = None
+proxy_discovery: Optional[GNS3ProxyDiscovery] = None
+gns3_http: Optional[httpx.AsyncClient] = None  # the proxy's own GNS3 calls (discovery)
 widget_manager: Optional[WidgetManager] = None
 
 # v0.6.0 (GM-136): who may call the proxy; see server/auth.py
@@ -90,7 +95,7 @@ access = AccessControl()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize and cleanup resources"""
-    global session_manager, proxy_discovery, widget_manager
+    global session_manager, proxy_discovery, widget_manager, gns3_http
 
     logger.info("SSH Proxy Service starting...")
     logger.info(
@@ -100,19 +105,21 @@ async def lifespan(app: FastAPI):
     )
     session_manager = SSHSessionManager()
 
-    # Initialize proxy discovery (requires Docker socket and GNS3 credentials)
+    # Lab proxy discovery through the GNS3 API (0.7.0, GM-139: no Docker socket)
     # Note: Use CONTROLLER_ prefix (GNS3 filters out GNS3_ variables)
     gns3_host = os.getenv("CONTROLLER_HOST", "localhost")
     gns3_port = int(os.getenv("CONTROLLER_PORT", "80"))
     gns3_user = os.getenv("CONTROLLER_USERNAME", "admin")
     gns3_pass = os.getenv("CONTROLLER_PASSWORD", "")
 
-    proxy_discovery = DockerProxyDiscovery(
-        gns3_host=gns3_host,
-        gns3_port=gns3_port,
-        gns3_username=gns3_user,
-        gns3_password=gns3_pass
-    )
+    if gns3_pass:
+        gns3_url = f"http://{gns3_host}:{gns3_port}"
+        gns3_http = httpx.AsyncClient(
+            base_url=gns3_url, auth=GNS3Login(gns3_url, gns3_user, gns3_pass), timeout=10.0
+        )
+        proxy_discovery = GNS3ProxyDiscovery(gns3_http, gns3_host)
+    else:
+        logger.info("CONTROLLER_PASSWORD not set: lab proxy discovery off")
 
     # Initialize widget manager (v0.4.0)
     widget_manager = WidgetManager(
@@ -145,8 +152,8 @@ async def lifespan(app: FastAPI):
     if session_manager:
         # Close all sessions
         await session_manager.cleanup_sessions(keep_nodes=[], clean_all=True)
-    if proxy_discovery:
-        proxy_discovery.close()
+    if gns3_http:
+        await gns3_http.aclose()
     logger.info("SSH Proxy Service stopped")
 
 
@@ -762,17 +769,32 @@ async def cleanup_sessions(request: CleanupRequest):
 # Proxy Discovery Endpoints
 # ============================================================================
 
+def process_running(name: str, proc: str = "/proc") -> bool:
+    """Whether a process of this container runs `name` (the image has no pgrep)"""
+    for entry in os.listdir(proc):
+        if not entry.isdigit():
+            continue
+        try:
+            args = Path(proc, entry, "cmdline").read_bytes().split(b"\x00")
+        except OSError:
+            continue
+        if args and os.path.basename(args[0].decode(errors="replace")).startswith(name):
+            return True
+    return False
+
+
 @app.get("/proxy/registry")
 async def get_proxy_registry():
     """
     Get registry of all discovered lab proxies with TFTP and HTTP proxy status (v0.3.0)
 
-    Discovers lab proxies via Docker API (only works on main proxy with
-    /var/run/docker.sock mounted). Includes TFTP server and HTTP reverse proxy information.
+    Lists the started gns3-ssh-proxy Docker nodes of opened GNS3 projects through the
+    GNS3 API (0.7.0; needs CONTROLLER_PASSWORD). Includes TFTP server and HTTP reverse
+    proxy information.
 
     Returns:
         JSON object with:
-        - available: bool - Docker API availability
+        - available: bool - GNS3 could be asked
         - proxies: list - Discovered lab proxies
         - count: int - Number of proxies found
         - tftp_enabled: bool - TFTP server status (v0.3.0)
@@ -792,7 +814,7 @@ async def get_proxy_registry():
                     "url": "http://192.168.1.20:5005",
                     "console_port": 5005,
                     "image": "chistokhinsv/gns3-ssh-proxy:latest",
-                    "discovered_via": "docker_api"
+                    "discovered_via": "gns3_api"
                 }
             ],
             "count": 1,
@@ -804,44 +826,33 @@ async def get_proxy_registry():
         }
 
     Notes:
-        - Only works on main proxy (with Docker socket mounted)
-        - Lab proxies will return {"available": false, "proxies": [], "count": 0}
+        - A proxy without CONTROLLER_PASSWORD (usually a lab proxy) returns
+          {"available": false, "proxies": [], "count": 0, "message": ...}
         - Proxy IDs are persistent GNS3 node UUIDs (survive container recreation)
     """
-    if not proxy_discovery or not proxy_discovery.docker_available:
+    if not proxy_discovery:
         return {
             "available": False,
             "proxies": [],
             "count": 0,
-            "message": "Docker API not available. Mount /var/run/docker.sock to enable discovery."
+            "message": "Discovery needs the GNS3 login: set CONTROLLER_PASSWORD (and CONTROLLER_HOST/PORT/USERNAME)."
         }
 
     try:
-        proxies = await proxy_discovery.discover_proxies()
-
-        # Check TFTP server status (v0.3.0)
-        tftp_enabled = False
         try:
-            result = subprocess.run(
-                ["pgrep", "-f", "in.tftpd"],
-                capture_output=True,
-                timeout=2
-            )
-            tftp_enabled = result.returncode == 0
-        except Exception:
-            pass
+            proxies = await proxy_discovery.discover_proxies()
+        except httpx.HTTPError as e:
+            logger.warning(f"Lab proxy discovery failed: {e}")
+            return {
+                "available": False,
+                "proxies": [],
+                "count": 0,
+                "message": f"GNS3 API not usable for discovery: {e}",
+            }
 
-        # Check nginx reverse proxy status (v0.3.0)
-        http_proxy_enabled = False
-        try:
-            result = subprocess.run(
-                ["pgrep", "-f", "nginx"],
-                capture_output=True,
-                timeout=2
-            )
-            http_proxy_enabled = result.returncode == 0
-        except Exception:
-            pass
+        # TFTP server and nginx reverse proxy status (v0.3.0)
+        tftp_enabled = process_running("in.tftpd")
+        http_proxy_enabled = process_running("nginx")
 
         return {
             "available": True,
@@ -863,8 +874,68 @@ async def get_proxy_registry():
 
 
 # ============================================================================
-# Local Execution (v0.2.2)
+# Local Execution (v0.2.2; as a non-root user since 0.7.0, GM-139)
 # ============================================================================
+
+# Variables commands keep; everything else (CONTROLLER_PASSWORD, PROXY_API_KEY, ...) is dropped
+EXEC_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+EXEC_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def exec_identity() -> tuple[dict, str, str]:
+    """Popen kwargs for the user /local/execute commands run as, its name and HOME.
+
+    PROXY_EXEC_USER (default `runner`, made in the image) has no capabilities and cannot
+    read the proxy's own process: a caller cannot pick up CONTROLLER_PASSWORD or
+    PROXY_API_KEY, sniff the host network (the main proxy uses it) or act as root.
+    PROXY_EXEC_USER=root keeps the old behaviour. A proxy not started as root cannot
+    switch and runs commands as itself.
+    """
+    name = os.getenv("PROXY_EXEC_USER", "runner").strip() or "root"
+    if os.geteuid() != 0 or name == "root":
+        me = pwd.getpwuid(os.geteuid())
+        return {}, me.pw_name, me.pw_dir
+    entry = pwd.getpwnam(name)  # KeyError: no such user in the image
+    return {"user": entry.pw_uid, "group": entry.pw_gid, "extra_groups": []}, name, entry.pw_dir
+
+
+def exec_env(user: str, home: str) -> dict[str, str]:
+    """Environment for commands: locale, PATH and ANSIBLE_* only, no proxy secrets"""
+    env = {k: v for k, v in os.environ.items() if k in EXEC_ENV_KEEP or k.startswith("ANSIBLE_")}
+    env.setdefault("PATH", EXEC_DEFAULT_PATH)
+    env.update(HOME=home, USER=user, LOGNAME=user, TERM="dumb")
+    return env
+
+
+def _run_command(command: str, shell: bool, cwd: str, timeout: int) -> tuple[int, str, str]:
+    """Run one command in its own session; on timeout kill the whole session"""
+    identity, user, home = exec_identity()
+    args = command if shell else shlex.split(command)
+    with subprocess.Popen(
+        args,
+        shell=shell,
+        cwd=cwd,
+        env=exec_env(user, home),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+        **identity,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # The shell's children too (ping, ansible workers), not only the shell
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise
+        return proc.returncode, out, err
+
 
 @app.post("/local/execute", response_model=LocalExecuteResponse)
 async def local_execute(request: LocalExecuteRequest):
@@ -876,7 +947,8 @@ async def local_execute(request: LocalExecuteRequest):
     - Network diagnostics (ping, traceroute, dig)
     - Custom scripts and automation
 
-    Commands execute in /opt/gns3-ssh-proxy by default.
+    Commands execute in /opt/gns3-ssh-proxy by default, as the user PROXY_EXEC_USER
+    (default `runner`, not root; 0.7.0) with only PATH, locale and ANSIBLE_* variables.
 
     Args:
         request: LocalExecuteRequest with command, timeout, working_dir
@@ -905,32 +977,27 @@ async def local_execute(request: LocalExecuteRequest):
 
         logger.info(f"[LOCAL] Executing: {command_str[:100]}...")
 
-        # Execute command with subprocess
-        result = subprocess.run(
-            command_str,
-            shell=request.shell,
-            cwd=request.working_dir,
-            capture_output=True,
-            text=True,
-            timeout=request.timeout
+        # In a thread: a long command must not stop the proxy answering other calls
+        returncode, stdout, stderr = await asyncio.to_thread(
+            _run_command, command_str, request.shell, request.working_dir, request.timeout
         )
 
         execution_time = time.time() - start_time
 
         # Combine stdout and stderr
-        output = result.stdout
-        if result.stderr:
-            output += "\n" + result.stderr
+        output = stdout
+        if stderr:
+            output += "\n" + stderr
 
-        success = (result.returncode == 0)
-        error_msg = None if success else f"Command exited with code {result.returncode}"
+        success = (returncode == 0)
+        error_msg = None if success else f"Command exited with code {returncode}"
 
-        logger.info(f"[LOCAL] Completed in {execution_time:.2f}s, exit_code={result.returncode}")
+        logger.info(f"[LOCAL] Completed in {execution_time:.2f}s, exit_code={returncode}")
 
         return LocalExecuteResponse(
             success=success,
             output=output.strip() if output else "",
-            exit_code=result.returncode,
+            exit_code=returncode,
             execution_time=round(execution_time, 3),
             error=error_msg
         )
@@ -1097,12 +1164,7 @@ async def tftp_management(request: TFTPRequest):
         elif request.action == "status":
             # Check TFTP server status
             try:
-                result = subprocess.run(
-                    ["pgrep", "-f", "in.tftpd"],
-                    capture_output=True,
-                    timeout=5
-                )
-                running = result.returncode == 0
+                running = process_running("in.tftpd")
 
                 return TFTPResponse(
                     success=True,

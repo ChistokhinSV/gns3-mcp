@@ -9,6 +9,11 @@ FastAPI-based proxy for SSH automation in GNS3 network labs with TFTP server and
 - **API Key Fallback**: `X-API-Key` = `PROXY_API_KEY` for proxies that cannot reach GNS3
 - **Browser Login**: `/login` page for the web UI and device web UIs; nothing configured = everything refused
 
+### Least Privilege (0.7.0+)
+- **No Docker socket**: lab proxies are found through the GNS3 API
+- **No `pid: host` on the proxy**: a small scanner container (user nobody, no capabilities, no network) finds GNS3's ubridge ports for traffic widgets
+- **Commands as `runner`**: `/local/execute` runs commands as a non-root user without the proxy's secrets (`PROXY_EXEC_USER=root` = before 0.7.0)
+
 ### SSH Automation
 - **Netmiko Integration**: 200+ device types (Cisco, Juniper, Arista, MikroTik, etc.)
 - **Async Command Execution**: Non-blocking operations with job tracking
@@ -52,14 +57,31 @@ services:
     network_mode: host
     restart: unless-stopped
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy
+      - ubridge-ports:/run/gns3-proxy:ro
     environment:
       - CONTROLLER_HOST=localhost          # GNS3 server: checks callers' logins
       - CONTROLLER_PORT=80
       - CONTROLLER_USERNAME=admin
       - CONTROLLER_PASSWORD=your_password
       # - PROXY_API_KEY=<random key>     # only if the proxy cannot reach GNS3
+
+  # Finds GNS3's ubridge ports for traffic widgets; needs the host's PIDs, nothing else
+  gns3-ssh-proxy-ubridge:
+    image: chistokhinsv/gns3-ssh-proxy:{VERSION}
+    command: ["python", "-m", "server.ubridge_ports"]
+    pid: host
+    network_mode: none
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - ubridge-ports:/run/gns3-proxy
+
+volumes:
+  ubridge-ports:
 ```
 
 ### Docker Run
@@ -69,7 +91,6 @@ docker run -d \
   --name gns3-ssh-proxy \
   --network host \
   --restart unless-stopped \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
   -e CONTROLLER_HOST=localhost \
   -e CONTROLLER_PORT=80 \
@@ -145,7 +166,8 @@ ui_response = httpx.get("http://192.168.1.20:8022/http-proxy/10.1.0.1:80/", head
 ## 🔐 Security Notes
 
 - Every call needs a GNS3 login, the API key or a browser login (0.6.0+); devices behind the reverse proxy never see them
-- The main proxy mounts the Docker socket and uses `pid: host`: a login grants that access too
+- No Docker socket and no `pid: host` on the proxy (0.7.0+); commands run as `runner` and cannot read the proxy's secrets
+- The proxy uses the host network: commands reach every port the GNS3 host listens on. Give logins only to people you would make GNS3 superadmins
 - SSH credentials stored in session memory only
 - No persistent credential storage
 - Self-signed certs for HTTPS proxy (lab use)

@@ -47,6 +47,8 @@ from typing import Any
 
 import httpx
 
+from . import ubridge_ports
+from .gns3_api import GNS3Login
 from .models import (
     BridgeInfo,
     TopologyInfo,
@@ -96,7 +98,6 @@ class WidgetManager:
 
         # State
         self.widgets: dict[str, WidgetInfo] = {}
-        self.jwt_token: str | None = None
         self._update_task: asyncio.Task | None = None
         self._running = False
         self._http_client: httpx.AsyncClient | None = None
@@ -104,6 +105,7 @@ class WidgetManager:
         # ubridge discovery cache
         self._ubridge_cache: dict[int, list[str]] = {}  # port -> list of bridge names
         self._ubridge_cache_time: datetime | None = None
+        self._warned_no_scanner = False
 
     # =========================================================================
     # Lifecycle Management
@@ -113,8 +115,13 @@ class WidgetManager:
         """Initialize widget manager: load state, recover orphans, start update loop"""
         logger.info("Initializing widget manager...")
 
-        # Create HTTP client
-        self._http_client = httpx.AsyncClient(timeout=30.0)
+        # HTTP client; GNS3Login renews the token when GNS3 answers 401 (GM-139)
+        self._http_client = httpx.AsyncClient(
+            timeout=30.0,
+            auth=GNS3Login(
+                f"http://{self.gns3_host}:{self.gns3_port}", self.gns3_username, self.gns3_password
+            ),
+        )
 
         # Authenticate with GNS3
         await self._authenticate()
@@ -346,36 +353,29 @@ class WidgetManager:
     # =========================================================================
 
     async def _discover_ubridge_ports(self) -> list[int]:
-        """Discover ubridge TCP ports by scanning /proc on GNS3 host.
+        """ubridge TCP ports: from the scanner container's file, else our own /proc.
 
-        Container runs with pid: host, so we can see host processes via /proc.
-        This is more reliable than 'ps aux' which doesn't work well in slim containers.
+        Since 0.7.0 (GM-139) the proxy runs without `pid: host`; the
+        gns3-ssh-proxy-ubridge container scans the host's processes for it
+        (server/ubridge_ports.py). Our own /proc still works for a proxy started
+        with `pid: host`.
         """
-        ports = []
-        proc_path = "/proc"
-        try:
-            for entry in os.listdir(proc_path):
-                if not entry.isdigit():
-                    continue
-                cmdline_path = os.path.join(proc_path, entry, "cmdline")
-                try:
-                    with open(cmdline_path, "r") as f:
-                        cmdline = f.read()
-                    if "ubridge" in cmdline and "-H" in cmdline:
-                        # cmdline uses null separators, convert to space
-                        cmdline = cmdline.replace("\x00", " ")
-                        # Extract port from "-H 0.0.0.0:PORT" or "-H :PORT"
-                        match = re.search(r"-H\s+[\d.]*:?(\d+)", cmdline)
-                        if match:
-                            ports.append(int(match.group(1)))
-                except (OSError, IOError):
-                    # Process may have exited or we don't have permission
-                    continue
-            logger.debug(f"Discovered ubridge ports: {ports}")
-            return ports
-        except Exception as e:
-            logger.warning(f"Error discovering ubridge ports: {e}")
-            return []
+        path = os.getenv("UBRIDGE_PORTS_FILE", ubridge_ports.PORTS_FILE)
+        ports = ubridge_ports.read(path)
+        source = path
+        if ports is None:
+            ports = ubridge_ports.scan("/proc")
+            source = "/proc"
+        if source == "/proc" and not ports and not self._warned_no_scanner:
+            # Normal with no running nodes; without the scanner it is the likely cause
+            self._warned_no_scanner = True
+            logger.warning(
+                "No ubridge ports in /proc and no fresh scanner file %s: start the gns3-ssh-proxy-ubridge "
+                "service of docker-compose.yml, or run the proxy with pid: host",
+                path,
+            )
+        logger.debug(f"Discovered ubridge ports from {source}: {ports}")
+        return ports
 
     async def _ubridge_list_bridges(self, port: int) -> list[str]:
         """Get bridge list from ubridge via TCP."""
@@ -484,6 +484,7 @@ class WidgetManager:
         GNS3 bridge naming:
         - QEMU-<node_id>-<adapter_number> for QEMU nodes
         - <node_id>-<adapter_number> for NAT/cloud nodes
+        - VPCS-<node_id> for VPCS (one adapter)
         """
         # 1. Get link info from GNS3 API
         try:
@@ -506,6 +507,7 @@ class WidgetManager:
             bridge_candidates.extend([
                 f"QEMU-{node_id}-{adapter}",
                 f"{node_id}-{adapter}",
+                f"VPCS-{node_id}",
             ])
 
         # 3. Refresh ubridge cache if needed
@@ -1066,30 +1068,20 @@ class WidgetManager:
     # =========================================================================
 
     async def _authenticate(self) -> None:
-        """Authenticate with GNS3 and get JWT token"""
-        url = f"http://{self.gns3_host}:{self.gns3_port}/v3/access/users/authenticate"
+        """Check the GNS3 login now (the client's GNS3Login logs in and renews tokens)"""
+        url = f"http://{self.gns3_host}:{self.gns3_port}/v3/access/users/me"
         try:
             assert self._http_client is not None
-            response = await self._http_client.post(
-                url,
-                json={
-                    "username": self.gns3_username,
-                    "password": self.gns3_password,
-                },
-            )
+            response = await self._http_client.get(url)
             response.raise_for_status()
-            self.jwt_token = response.json().get("access_token")
             logger.info("Authenticated with GNS3 server")
         except Exception as e:
             logger.error(f"Failed to authenticate with GNS3: {e}")
             raise
 
     def _get_headers(self) -> dict[str, str]:
-        """Get HTTP headers with JWT token"""
-        return {
-            "Authorization": f"Bearer {self.jwt_token}",
-            "Content-Type": "application/json",
-        }
+        """Headers for GNS3 calls; the client's auth adds the token"""
+        return {"Content-Type": "application/json"}
 
     async def _create_drawing(
         self,

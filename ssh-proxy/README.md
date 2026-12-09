@@ -5,11 +5,13 @@ FastAPI service for SSH automation using Netmiko with TFTP server, HTTP reverse 
 ## Features
 
 - **Access Control** (v0.6.0+): every call needs a GNS3 login (the token gns3-mcp already has), an API key, or a browser login; see [Access control](#access-control-v060)
+- **Least privilege on the GNS3 host** (v0.7.0+): no Docker socket, no `pid: host` on the proxy, `/local/execute` commands run as `runner` without the proxy's secrets; see [Least privilege](#least-privilege-v070)
 - **Traffic Widgets** (v0.4.0+):
   - Real-time traffic monitoring widgets embedded in GNS3 topology
   - Mini bar charts showing RX/TX rates via GNS3 Drawing API
   - ubridge TCP hypervisor integration for traffic statistics (v0.4.1)
-  - Auto-discovery of ubridge ports via `/proc` scanning (requires `pid: host`)
+  - ubridge ports found by the small `gns3-ssh-proxy-ubridge` container (v0.7.0+), or by the proxy's own `/proc` when it runs with `pid: host`
+  - QEMU, NAT/cloud and VPCS links (VPCS v0.7.0+)
 - **TFTP Server** (v0.3.0+):
   - Read-write TFTP server on port 69/udp
   - Root directory: `/opt/gns3-ssh-proxy/tftp`
@@ -29,9 +31,8 @@ FastAPI service for SSH automation using Netmiko with TFTP server, HTTP reverse 
   - Continuous buffer (real-time stream of all output)
   - Command history (per-command audit trail with searchable jobs)
 - **Proxy Discovery** (v0.2.0+):
-  - Automatic discovery of lab proxies via Docker API
-  - Main proxy can discover all lab proxies in GNS3 projects
-  - Requires `/var/run/docker.sock` mount on main proxy
+  - Main proxy lists the lab proxies (started gns3-ssh-proxy Docker nodes of opened projects) through the GNS3 API (v0.7.0+; was the Docker socket)
+  - Needs `CONTROLLER_PASSWORD` (with `CONTROLLER_HOST`/`PORT`/`USERNAME`) on the main proxy
 - **Diagnostic Tools** (v0.2.1+):
   - Network diagnostics: ping, traceroute, ip, ss, netstat
   - DNS tools: dig, nslookup
@@ -78,7 +79,7 @@ Ports:
 
 ```bash
 cd ssh-proxy
-docker build -t chistokhinsv/gns3-ssh-proxy:0.6.0 .
+docker build -t chistokhinsv/gns3-ssh-proxy:0.7.0 .
 ```
 
 ### 2. Deploy with Docker Compose (Recommended)
@@ -89,8 +90,8 @@ docker build -t chistokhinsv/gns3-ssh-proxy:0.6.0 .
 cp .env.example .env
 # Edit .env and set GNS3_PASSWORD
 
-# Start main proxy with discovery enabled
-docker-compose up -d gns3-ssh-proxy-main
+# Start the main proxy and its ubridge scanner (traffic widgets)
+docker compose up -d
 ```
 
 #### Or Use Docker Run:
@@ -102,7 +103,7 @@ docker run -d \
   --network host \
   --restart unless-stopped \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
-  chistokhinsv/gns3-ssh-proxy:0.6.0
+  chistokhinsv/gns3-ssh-proxy:0.7.0
 ```
 
 **Main Proxy (On GNS3 Host, with Discovery + TFTP + HTTP Proxy):**
@@ -111,13 +112,22 @@ docker run -d \
   --name gns3-ssh-proxy-main \
   --network host \
   --restart unless-stopped \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v /opt/gns3-ssh-proxy:/opt/gns3-ssh-proxy \
+  -v gns3-proxy-ubridge:/run/gns3-proxy:ro \
   -e CONTROLLER_HOST=localhost \
   -e CONTROLLER_PORT=80 \
   -e CONTROLLER_USERNAME=admin \
   -e CONTROLLER_PASSWORD=yourpassword \
-  chistokhinsv/gns3-ssh-proxy:0.6.0
+  chistokhinsv/gns3-ssh-proxy:0.7.0
+
+# ubridge scanner for traffic widgets: the host's PIDs and nothing else
+docker run -d \
+  --name gns3-ssh-proxy-ubridge \
+  --pid host --network none --user 65534:65534 --read-only \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --restart unless-stopped \
+  -v gns3-proxy-ubridge:/run/gns3-proxy \
+  chistokhinsv/gns3-ssh-proxy:0.7.0 python -m server.ubridge_ports
 
 # Exposed ports:
 #   8022/tcp - REST API, web UI, HTTP/HTTPS reverse proxy (nginx)
@@ -166,7 +176,6 @@ The proxy runs commands, reads and writes files and reaches every lab device, so
 - Devices behind `/http-proxy/` never see the proxy's cookie, a Bearer token or `X-API-Key`; their own cookies and Basic auth pass through.
 - Lab proxies (containers inside a GNS3 project) often cannot reach GNS3: give them `PROXY_API_KEY`, and gns3-mcp the same value as `GNS3_PROXY_API_KEY`.
 - TFTP file names stay inside the TFTP root: absolute paths, `..` and symlinks that lead out are refused.
-- The main proxy still mounts the Docker socket (proxy discovery) and uses `pid: host` (traffic widgets): anyone with a login has that access too.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -174,6 +183,15 @@ The proxy runs commands, reads and writes files and reaches every lab device, so
 | `PROXY_API_KEY` | - | Key accepted as `X-API-Key` and on the login page (empty username) |
 | `PROXY_REQUIRE_SUPERADMIN` | `true` | `false`: any active GNS3 user may use the proxy |
 | `PROXY_ID` | hostname | Part of the browser cookie name (several proxies on one host keep separate logins) |
+
+## Least privilege (v0.7.0+)
+
+Before 0.7.0 the main proxy mounted `/var/run/docker.sock` and ran with `pid: host`, and `/local/execute` ran commands as root: any login was root on the GNS3 host. Now:
+
+- **No Docker socket.** Lab proxies come from the GNS3 API with the proxy's `CONTROLLER_*` login. A compose file that still mounts the socket keeps working; remove the mount.
+- **No `pid: host` on the proxy.** The `gns3-ssh-proxy-ubridge` container (same image, `python -m server.ubridge_ports`) reads the host's process list every 5 s and writes the ubridge ports to `/run/gns3-proxy/ubridge-ports.json` in a volume the proxy mounts read-only. It runs as nobody with no capabilities, no network and a read-only root, and runs nothing a caller sends. Without it, and without `pid: host`, traffic widgets find no links (the proxy logs how to fix it).
+- **Commands as `runner`.** `/local/execute` runs commands as `runner` (uid 10001; `PROXY_EXEC_USER`, `root` = the old behaviour) in their own session (a timeout also kills their children), with only `PATH`, locale and `ANSIBLE_*` variables. They cannot read `CONTROLLER_PASSWORD` or `PROXY_API_KEY`, the proxy's process, its TLS key or its logs, and get no raw sockets except through `ping`. The entrypoint makes `/opt/gns3-ssh-proxy` group `runner`, mode 3775: commands can create files there but not replace other users' files.
+- **What a login still gives.** The main proxy uses the host network, so commands reach every port the GNS3 VM listens on, including GNS3's ubridge and Dynamips hypervisors and Qemu monitors, which have no login. GNS3 also runs its Docker nodes privileged, so a GNS3 user who may add Docker nodes is root on the host anyway. Give proxy logins only to people you would make GNS3 superadmins.
 
 ## API Endpoints
 
@@ -221,8 +239,8 @@ The proxy runs commands, reads and writes files and reaches every lab device, so
 
 ### Proxy Discovery (v0.2.0+)
 - **GET /proxy/registry** - Get registry of all discovered lab proxies
-  - Only works on main proxy (with Docker socket mounted)
-  - Returns empty list on lab proxies
+  - Started gns3-ssh-proxy Docker nodes of opened projects, from the GNS3 API (v0.7.0+)
+  - Without `CONTROLLER_PASSWORD` (usually lab proxies), or when GNS3 refuses: `available: false` and a `message`
   - Includes TFTP and HTTP proxy status (v0.3.0+)
 
 ## Usage Example
@@ -468,6 +486,9 @@ See `.env.example` for configuration options:
 - `TRIM_BUFFER_SIZE`: Buffer trim size (default: 5MB)
 - `MAX_HISTORY_JOBS`: Max jobs per session (default: 1000)
 - `CONTROLLER_HOST`, `CONTROLLER_PORT`, `PROXY_API_KEY`, `PROXY_REQUIRE_SUPERADMIN`, `PROXY_ID`: see [Access control](#access-control-v060)
+- `CONTROLLER_USERNAME`, `CONTROLLER_PASSWORD`: the proxy's own GNS3 login (lab proxy discovery, traffic widgets)
+- `PROXY_EXEC_USER`: user for `/local/execute` commands (default `runner`; `root` = before 0.7.0)
+- `UBRIDGE_PORTS_FILE`: ubridge ports written by the scanner container (default `/run/gns3-proxy/ubridge-ports.json`)
 
 ## Diagnostic Tools (v0.2.1+)
 
@@ -547,7 +568,13 @@ See [DEPLOYMENT.md](../DEPLOYMENT.md) for complete deployment instructions for G
 
 ## Version
 
-Current version: **0.6.0** (Access control)
+Current version: **0.7.0** (Least privilege)
+
+**v0.7.0 Changes:**
+- **SECURITY**: no Docker socket (lab proxies come from the GNS3 API) and no `pid: host` on the main proxy (the `gns3-ssh-proxy-ubridge` container finds ubridge ports); see [Least privilege](#least-privilege-v070)
+- **BREAKING**: `/local/execute` runs commands as `runner`, not root, without the proxy's environment; `PROXY_EXEC_USER=root` restores the old behaviour
+- **FIXED**: the proxy's GNS3 token is renewed after GNS3 answers 401 (discovery and widgets stopped after the token expired); a running command no longer holds up other calls; a timeout kills the command's children too; TFTP/nginx status no longer always `stopped` (the image has no `pgrep`)
+- **NEW**: traffic widgets for VPCS links
 
 **v0.6.0 Changes:**
 - **BREAKING**: every call except `/health`, `/version`, `/login`, `/logout` needs a login: GNS3 token (`Authorization: Bearer`, superadmins by default), `X-API-Key` (`PROXY_API_KEY`), or a browser login (web UI, widgets, `/http-proxy/` only). gns3-mcp 0.65.0+ sends its GNS3 token
