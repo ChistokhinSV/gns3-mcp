@@ -204,44 +204,118 @@ class TestUsersGroupsRoles:
             assert await gns3.find_user("alice") is None
 
 
+DB_ERROR = {"message": "Database error detected, please check logs to find details"}
+
+
 class FakePools:
-    """Pools as GNS3 3.0.6 keeps them: one record per project, shared by every pool"""
+    """Pools and projects as GNS3 keeps them: one pool record per project (id, name; names
+    unique), linked to each pool the project is in. A 3.0 server keeps a record its pools or
+    its project leave and its old name through a rename; a 3.1 server deletes or renames it."""
 
-    def __init__(self, fake: FakeGNS3, pools: dict[str, list[str]], projects: set[str]) -> None:
+    def __init__(
+        self,
+        fake: FakeGNS3,
+        pools: dict[str, list[str]],
+        projects: set[str] | dict[str, str],
+        records: dict[str, str] | None = None,
+    ) -> None:
         self.pools = pools
-        self.projects = projects
-        fake.routes[("GET", "/v3/pools")] = lambda r: httpx.Response(
-            200, json=[{"resource_pool_id": p, "name": p} for p in self.pools]
-        )
-        for pool in pools:
-            for project in ("prj-1", "prj-2", "prj-gone"):
-                route = f"/v3/pools/{pool}/resources/{project}"
-                fake.routes[("PUT", route)] = self.add
-                fake.routes[("DELETE", route)] = self.remove
-            fake.routes[("GET", f"/v3/pools/{pool}/resources")] = self.list
+        self.projects = dict(projects) if isinstance(projects, dict) else {p: p for p in projects}
+        self.records = dict(records or {})
+        for members in pools.values():
+            for project in members:
+                self.records.setdefault(project, self.projects.get(project, project))
+        self.v31 = fake.version.startswith("3.1")
+        self.pool_audit = True
+        self.made = 0
+        fake.fallback = self.route
 
-    @staticmethod
-    def ids(request: httpx.Request) -> tuple[str, str]:
-        parts = request.url.path.split("/")
-        return parts[3], parts[5]
-
-    def list(self, request: httpx.Request) -> httpx.Response:
-        pool = request.url.path.split("/")[3]
-        return httpx.Response(200, json=[{"resource_id": p} for p in self.pools[pool]])
-
-    def add(self, request: httpx.Request) -> httpx.Response:
-        pool, project = self.ids(request)
-        if project not in self.projects:
-            return httpx.Response(404, json={"message": f"Project ID {project} doesn't exist"})
-        self.pools[pool].append(project)
-        return httpx.Response(204)
-
-    def remove(self, request: httpx.Request) -> httpx.Response:
-        _, project = self.ids(request)
+    def drop(self, project: str) -> None:
+        self.records.pop(project, None)
         for members in self.pools.values():
             if project in members:
                 members.remove(project)
+
+    def route(self, request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split("/")[2:]
+        method = request.method
+        data = json.loads(request.content) if request.content else {}
+        if parts == ["access", "acl"] and method == "GET":
+            return httpx.Response(200, json=[])
+        if parts[0] == "pools":
+            return self.pool_route(method, parts[1:], data)
+        if parts[0] == "projects":
+            return self.project_route(method, parts[1:], data)
+        return httpx.Response(404, json={"message": f"no route {method} {request.url.path}"})
+
+    def pool_route(self, method: str, parts: list[str], data: dict[str, Any]) -> httpx.Response:
+        if not parts:
+            if method == "GET":
+                if not self.pool_audit:
+                    return httpx.Response(403, json={"message": "Forbidden"})
+                return httpx.Response(
+                    200, json=[{"resource_pool_id": p, "name": p} for p in self.pools]
+                )
+            self.made += 1
+            pool = f"pool-new-{self.made}"
+            self.pools[pool] = []
+            return httpx.Response(201, json={"resource_pool_id": pool, "name": data["name"]})
+        pool = parts[0]
+        if len(parts) == 1:  # DELETE /pools/{id}
+            if pool not in self.pools:
+                return httpx.Response(404, json={"message": f"Resource pool '{pool}' not found"})
+            for project in self.pools.pop(pool):
+                if self.v31:
+                    self.drop(project)
+            return httpx.Response(204)
+        if len(parts) == 2:  # GET /pools/{id}/resources
+            return httpx.Response(
+                200,
+                json=[
+                    {"resource_id": p, "resource_type": "project", "name": self.records[p]}
+                    for p in self.pools.get(pool, [])
+                ],
+            )
+        project = parts[2]
+        if method == "PUT":
+            if pool not in self.pools:
+                return httpx.Response(404, json={"message": f"Resource pool '{pool}' not found"})
+            if project in self.pools[pool]:
+                return httpx.Response(400, json={"message": "already in the pool"})
+            if project not in self.projects:
+                return httpx.Response(404, json={"message": f"Project ID {project} doesn't exist"})
+            if project not in self.records:
+                if self.projects[project] in self.records.values():
+                    return httpx.Response(500, json=DB_ERROR)
+                self.records[project] = self.projects[project]
+            self.pools[pool].append(project)
+            return httpx.Response(204)
+        if project not in self.records or pool not in self.pools:
+            return httpx.Response(404, json={"message": f"Resource '{project}' not found"})
+        if project not in self.pools[pool]:
+            return httpx.Response(500, json={"message": "Internal Server Error"})
+        self.drop(project)
         return httpx.Response(204)
+
+    def project_route(self, method: str, parts: list[str], data: dict[str, Any]) -> httpx.Response:
+        if method == "POST":
+            self.made += 1
+            project = data.get("project_id") or f"prj-new-{self.made}"
+            self.projects[project] = data["name"]
+            return httpx.Response(201, json={"project_id": project, "name": data["name"]})
+        project = parts[0]
+        if project not in self.projects:
+            return httpx.Response(404, json={"message": f"Project ID {project} doesn't exist"})
+        if method == "DELETE":
+            del self.projects[project]
+            if self.v31:
+                self.drop(project)
+            return httpx.Response(204)
+        if method == "PUT" and "name" in data:
+            self.projects[project] = data["name"]
+            if self.v31 and project in self.records:
+                self.records[project] = data["name"]
+        return httpx.Response(200, json={"project_id": project, "name": self.projects[project]})
 
 
 class TestPools:
@@ -258,6 +332,14 @@ class TestPools:
         async with fake.client() as gns3:
             assert await gns3.remove_pool_resource("a", "prj-gone") == []
         assert pools.pools == {"a": [], "b": []}
+        assert pools.records == {}
+
+    async def test_remove_from_a_pool_without_the_project(self, fake: FakeGNS3) -> None:
+        FakePools(fake, {"a": [], "b": ["prj-1"]}, {"prj-1"})
+        async with fake.client() as gns3:
+            with pytest.raises(GNS3Error, match="not in pool a"):
+                await gns3.remove_pool_resource("a", "prj-1")
+        assert not sent(fake, "DELETE")
 
     async def test_set_pool_resources(self, fake: FakeGNS3) -> None:
         pools = FakePools(fake, {"a": ["prj-1"], "b": ["prj-1"]}, {"prj-1", "prj-2"})
@@ -265,6 +347,86 @@ class TestPools:
             result = await gns3.set_pool_resources("a", ["prj-2"])
         assert result == {"added": ["prj-2"], "removed": ["prj-1"]}
         assert pools.pools == {"a": ["prj-2"], "b": ["prj-1"]}
+
+    @pytest.mark.parametrize("version", ["3.0.6", "3.1.0a8"])
+    async def test_delete_pool_leaves_no_record(self, version: str) -> None:
+        fake = FakeGNS3(version)
+        pools = FakePools(
+            fake, {"a": ["prj-1", "prj-2"], "b": ["prj-2"]}, {"prj-1", "prj-2", "prj-3"}
+        )
+        async with fake.client() as gns3:
+            assert await gns3.delete_pool("a") == ["prj-1", "prj-2"]
+        assert pools.pools == {"b": ["prj-2"]}
+        assert pools.records == {"prj-2": "prj-2"}
+        dropped = {r.url.path for r in sent(fake, "DELETE")}
+        # 3.0 keeps a record other pools still hold; 3.1 would delete it with the pool
+        assert ("/v3/pools/a/resources/prj-2" in dropped) == version.startswith("3.1")
+
+    async def test_delete_project_forgets_its_record(self, fake: FakeGNS3) -> None:
+        pools = FakePools(fake, {"a": ["prj-1"], "b": ["prj-1"]}, {"prj-1"})
+        async with fake.client() as gns3:
+            await gns3.delete_project("prj-1")
+        assert pools.pools == {"a": [], "b": []}
+        assert pools.records == {}
+
+    async def test_delete_project_on_31_and_without_pool_audit(self) -> None:
+        fake = FakeGNS3("3.1.0")
+        FakePools(fake, {"a": ["prj-1"]}, {"prj-1", "prj-2"})
+        async with fake.client() as gns3:
+            await gns3.delete_project("prj-1")
+        assert not sent(fake, "GET", "/v3/pools")  # 3.1 deletes the record itself
+        fake = FakeGNS3()
+        pools = FakePools(fake, {"a": ["prj-1"]}, {"prj-1"})
+        pools.pool_audit = False
+        async with fake.client() as gns3:
+            await gns3.delete_project("prj-1")
+        assert pools.records == {"prj-1": "prj-1"}  # cannot see pools: left as GNS3 left it
+
+    async def test_rename_renews_the_record(self, fake: FakeGNS3) -> None:
+        pools = FakePools(fake, {"a": ["prj-1"], "b": ["prj-1"]}, {"prj-1": "old", "prj-2": "x"})
+        async with fake.client() as gns3:
+            await gns3.update_project("prj-1", {"name": "new"})
+            assert pools.records == {"prj-1": "new"}
+            assert pools.pools == {"a": ["prj-1"], "b": ["prj-1"]}
+            await gns3.update_project("prj-2", {"name": "old"})
+            await gns3.add_pool_resource("a", "prj-2")
+        assert pools.records == {"prj-1": "new", "prj-2": "old"}
+
+    async def test_add_repairs_a_record_a_pool_lists(self, fake: FakeGNS3) -> None:
+        # prj-1 renamed and prj-gone deleted behind the library's back: their records keep
+        # the names "old" and "x" taken
+        pools = FakePools(
+            fake,
+            {"a": ["prj-1"], "b": ["prj-1", "prj-gone"]},
+            {"prj-1": "now", "prj-2": "old", "prj-3": "x"},
+            records={"prj-1": "old", "prj-gone": "x"},
+        )
+        async with fake.client() as gns3:
+            await gns3.add_pool_resource("a", "prj-2")
+            await gns3.add_pool_resource("b", "prj-3")
+        assert pools.records == {"prj-1": "now", "prj-2": "old", "prj-3": "x"}
+        assert pools.pools == {"a": ["prj-1", "prj-2"], "b": ["prj-1", "prj-3"]}
+
+    async def test_add_explains_a_record_no_pool_lists(self, fake: FakeGNS3) -> None:
+        FakePools(fake, {"a": []}, {"prj-3": "x"}, records={"prj-orphan": "x"})
+        async with fake.client() as gns3:
+            with pytest.raises(GNS3Error, match="remove_pool_record"):
+                await gns3.add_pool_resource("a", "prj-3")
+
+    async def test_remove_pool_record(self, fake: FakeGNS3) -> None:
+        pools = FakePools(
+            fake,
+            {"a": ["prj-2"]},
+            {"prj-1": "kept", "prj-2": "y"},
+            records={"prj-1": "kept", "prj-orphan": "x"},
+        )
+        async with fake.client() as gns3:
+            assert await gns3.remove_pool_record("prj-orphan") == []
+            assert await gns3.remove_pool_record("prj-1") == []
+            assert await gns3.remove_pool_record("prj-2") == ["a"]
+        assert pools.records == {}
+        assert pools.projects == {"prj-1": "kept", "prj-2": "y"}  # the throwaway project went
+        assert pools.pools == {"a": []}  # and so did the throwaway pools
 
 
 class TestAppliancesSymbolsController:

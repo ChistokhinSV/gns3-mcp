@@ -34,7 +34,7 @@ from .projects import DeleteFailureHint
 from .sync import GNS3Client
 from .version import FEATURES, ServerVersion
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     "FEATURES",

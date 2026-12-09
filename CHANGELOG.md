@@ -5,6 +5,22 @@ All notable changes to the GNS3 MCP Server project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.64.2] - 2026-12-09 - gns3v3 0.9.0: Pool Records GNS3 3.0 Leaves Behind
+
+### Fixed
+- **gns3v3 0.9.0** (GM-134). GNS3 3.0.6 keeps a project's pool record (its id and name; names
+  unique) after the pool or the project is deleted, and keeps the old name after a rename:
+  the project stays hidden from users whose Project.Audit is on `/projects`, and the name can
+  never join a pool again (500 "Database error"). `delete_pool` now takes the projects out
+  first (projects in other pools stay there) and deletes the ACL entries before the pool
+  (GNS3 3.1 refuses a pool that entries use); on 3.0 `delete_project` removes the project's
+  record and `update_project` with a new name renews it; `add_pool_resource` repairs a
+  record a pool lists and tries again; `remove_pool_resource` raises `GNS3Error` for a pool
+  without the project (was 500). New `get_pool_records`, `remove_pool_record` (also a record
+  no pool lists, via a throwaway pool and project), `FEATURES["pool_records"]` (3.1 handles
+  the records itself). MCP `project delete` and `project update` with `new_name` get the
+  3.0 clean-up. Root floor `gns3v3>=0.9.0`
+
 ## [0.64.1] - 2026-12-09 - gns3v3 0.8.0: Access Control, Appliances, Symbols
 
 ### Changed

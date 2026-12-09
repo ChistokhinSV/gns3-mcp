@@ -37,11 +37,14 @@ class TestShapes:
         recorder(fake, "PUT", P, body={"name": "new"})
         recorder(fake, "POST", "/v3/projects/load", 201, {"project_id": "p-2"})
         recorder(fake, "POST", f"{P}/duplicate", 201, {"project_id": "p-3"})
+        recorder(fake, "GET", "/v3/pools", body=[])
         async with fake.client() as gns3:
             assert (await gns3.get_project("p-1"))["project_id"] == "p-1"
 
             await gns3.update_project("p-1", {"name": "new", "auto_close": False})
-            assert sent_json(fake) == {"name": "new", "auto_close": False}
+            put = [r for r in fake.requests if r.method == "PUT"][-1]
+            assert json.loads(put.content) == {"name": "new", "auto_close": False}
+            assert sent(fake).url.path == "/v3/pools"  # a rename renews the pool record (3.0)
 
             await gns3.load_project("/opt/gns3/projects/x/x.gns3")
             assert sent_json(fake) == {"path": "/opt/gns3/projects/x/x.gns3"}

@@ -31,6 +31,10 @@ FEATURES: dict[str, tuple[int, int]] = {
     "qemu_image_formats": (3, 1),
     # A compute without a password (POST /computes); 3.0 answers 500 and stores nothing
     "compute_without_password": (3, 1),
+    # A project's pool record goes with the project and the pool, and follows a rename; 3.0
+    # keeps it (a deleted project stays in its pools, a deleted pool leaves records no API
+    # lists, a renamed project keeps its old name taken): see gns3v3.access
+    "pool_records": (3, 1),
 }
 
 _VERSION_RE = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?(.*?)\s*$")

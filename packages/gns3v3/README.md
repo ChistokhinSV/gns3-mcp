@@ -98,7 +98,7 @@ AsyncGNS3Client(
 | Users and groups | `get_users`, `get_user`, `create_user`, `update_user`, `delete_user`, `get_user_groups`, `get_current_user`, `update_current_user`, `find_user`; `get_groups`, `get_group`, `create_group`, `update_group`, `delete_group`, `get_group_members`, `add_group_member`, `remove_group_member`, `set_group_members`, `find_group` |
 | Roles | `get_roles`, `get_role`, `create_role`, `update_role`, `delete_role`, `get_role_privileges`, `add_role_privilege`, `remove_role_privilege`, `set_role_privileges`, `get_privileges`, `find_role`, `find_privilege` |
 | ACL | `get_acl`, `get_ace`, `create_ace`, `update_ace`, `delete_ace`, `get_acl_endpoints`, `find_aces` |
-| Resource pools | `get_pools`, `get_pool`, `create_pool`, `update_pool`, `delete_pool`, `get_pool_resources`, `add_pool_resource`, `remove_pool_resource`, `set_pool_resources`, `find_pool` |
+| Resource pools | `get_pools`, `get_pool`, `create_pool`, `update_pool`, `delete_pool`, `get_pool_resources`, `add_pool_resource`, `remove_pool_resource`, `set_pool_resources`, `get_pool_records`, `remove_pool_record`, `find_pool` |
 | Notifications | `notifications` (async only; see below) |
 | Server | `get_version`, `server_version`, `supports`, `require`, `login`, `check_version`, `get_statistics`, `get_iou_license`, `update_iou_license`, `reload_controller`, `shutdown_controller` |
 | Checked operations | `add_node`, `update_node_properties`, `wait_for_node_status`, `find_project`, `find_node`, `find_template`, `find_snapshot`, `find_compute`, `find_image`, `find_templates_using_image`, `find_unused_images`, `find_link`, `load_topology` (see below) |
@@ -193,7 +193,7 @@ await gns3.create_link(project_id, {"nodes": [a.api(), c.api()]})
 | `gns3v3.nodes` | `add_node` (survives a slow first use of big templates: `CreatedNode.late`, `GNS3NodeCreateTimeout`, `GNS3NodePartiallyCreated`), `update_node_properties`, `wait_for_node_status`, `resolve_node_names` (`*`, `R*`, `R[123]`, JSON lists), `split_node_properties`, `find_unapplied_properties`, `switch_ports_mapping`, `NODE_UPDATE_TOP_LEVEL_FIELDS` |
 | `gns3v3.links` | `Topology` (`port`, `ports`, `port_in_use`, `link_on_port`, `check_connect`, `check_disconnect`, `apply_connect` / `apply_disconnect` to check a list of changes in order, `is_planned`, `link_ports` (both ends of a link, named), `find_link`), `Port`, `link_spec`, `find_link`; filters: `check_link_filters`, `normalize_link_filters`, `set_link_filters`; `recreate_link`, `resume_link`, `unisolate_node` (GNS3 3.0 workarounds) |
 | `gns3v3.find` | `find_project` (`GNS3AmbiguousNameError` when names repeat), `find_node`, `find_template`, `find_snapshot`, `find_compute`, `find_user` (by username), `find_group`, `find_role`, `find_privilege`, `find_pool`, `find_appliance` |
-| `gns3v3.access` | `check_ace`, `acl_path`, `ace_update`, `ace_matches`, `find_aces`, `delete_aces_on`, `user_changes`, `membership_changes`, `resolve_privileges`, `set_group_members`, `set_role_privileges`, `set_pool_resources`, `remove_pool_resource` (GNS3 3.0 work-arounds; see below) |
+| `gns3v3.access` | `check_ace`, `acl_path`, `ace_update`, `ace_matches`, `find_aces`, `delete_aces_on`, `user_changes`, `membership_changes`, `resolve_privileges`, `set_group_members`, `set_role_privileges`, `set_pool_resources`, `add_pool_resource`, `remove_pool_resource`, `delete_pool`, `get_pool_records`, `forget_pool_record`, `renew_pool_record`, `remove_pool_record` (GNS3 3.0 work-arounds; see below) |
 | `gns3v3.images` | `template_image_refs` (a template's image settings; Docker image names left out), `image_matches` (file name, relative or server path), `templates_using_image`, `unused_images` (what `prune_images` deletes; nodes may still use them), `find_image`, `find_templates_using_image`, `find_unused_images`, `TEMPLATE_IMAGE_FIELDS` |
 | `gns3v3.projects` | `delete_failure_hint`: the fix command for "Permission denied" on project delete (GNS3 3.0.x) |
 | `gns3v3.notifications` | `NotificationStream` (reconnecting, state: `connected`, `error`, `connections`, `last_ping`), `iter_notifications` (one connection), `parse_notification`, `notifications_path`, `NOTIFICATION_READ_TIMEOUT` |
@@ -316,8 +316,22 @@ What the client does about GNS3 3.0.6 (`gns3v3.access` has the details):
 - `remove_group_member` and `remove_role_privilege` raise `GNS3Error` for a user who is not a
   member or a privilege the role does not have (GNS3 answers 500)
 - removing a project from one pool takes it out of every pool in GNS3;
-  `remove_pool_resource` puts it back into the others. Pools hold projects only, and a
-  deleted project stays listed in its pools
+  `remove_pool_resource` puts it back into the others, and raises `GNS3Error` for a pool
+  that does not hold the project (GNS3 answers 500 when it is in another pool). Pools hold
+  projects only
+- GNS3 keeps one pool record per project, with the project's name, and names must be
+  unique. GNS3 3.0 keeps a record nobody needs (`supports("pool_records")` is False): a
+  deleted pool leaves the records of its projects (users whose Project.Audit is on
+  `/projects` stop seeing those projects, and no API lists the records), a deleted project
+  stays listed in its pools, and a renamed project keeps its old name in the record. A name
+  left in a record cannot join any pool again (GNS3 answers 500 "Database error"). On 3.0
+  the client works around it: `delete_pool` takes the projects out first (projects in other
+  pools stay there), `delete_project` removes the project's record, a new name in
+  `update_project` renews it, and `add_pool_resource` repairs a record a pool lists and
+  tries again. For a record no pool lists, `add_pool_resource` raises `GNS3Error`:
+  `remove_pool_record(project_id)` removes it with a throwaway pool (and a throwaway
+  project with that id when the project is gone); the id is in the controller database
+  (`gns3_controller.db`, table `resources`). `get_pool_records` lists the records pools hold
 - built-in groups and roles cannot be renamed or deleted (403), but GNS3 lets you change the
   privileges of built-in roles; the super admin cannot be deleted
 

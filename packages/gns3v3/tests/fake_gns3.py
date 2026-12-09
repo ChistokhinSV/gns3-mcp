@@ -16,6 +16,7 @@ class FakeGNS3:
     """Issues tokens, checks them, and answers routes registered per test
 
     routes: {(METHOD, "/v3/path"): handler or (status, body)}
+    fallback: handler for requests no route names (stateful fakes such as FakePools)
     """
 
     def __init__(self, version: str = "3.0.6", password: str = "secret") -> None:
@@ -25,6 +26,7 @@ class FakeGNS3:
         self.valid_tokens: set[str] = set()
         self.requests: list[httpx.Request] = []
         self.routes: dict[tuple[str, str], Route | tuple[int, Any]] = {}
+        self.fallback: Route | None = None
 
     def expire_tokens(self) -> None:
         self.valid_tokens.clear()
@@ -46,6 +48,8 @@ class FakeGNS3:
         if not auth.startswith("Bearer ") or auth[7:] not in self.valid_tokens:
             return httpx.Response(401, json={"message": "Could not validate credentials"})
         route = self.routes.get((request.method, path))
+        if route is None and self.fallback is not None:
+            return self.fallback(request)
         if route is None:
             return httpx.Response(404, json={"message": f"no route {request.method} {path}"})
         if callable(route):

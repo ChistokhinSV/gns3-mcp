@@ -27,9 +27,22 @@ What GNS3 3.0.6 does that callers must know (found on a 3.0.6 server):
   500. The client checks first and raises GNS3Error.
 - Adding a group member twice answers 400. Adding a privilege a role already has is
   accepted and changes nothing.
-- A project can be in several pools, but removing it from one pool takes it out of all of
-  them (GNS3 deletes the project's pool record). remove_pool_resource() puts it back into
-  the others. A deleted project stays listed in its pools.
+- GNS3 keeps one pool record per project (its id and name; the name is unique) and links
+  it to each pool the project is in. Removing the project from one pool deletes the record,
+  which takes it out of all of them: remove_pool_resource() puts it back into the others.
+- GNS3 3.0 keeps a record that no pool needs (FEATURES "pool_records": 3.1 deletes or
+  renames it with the project and the pool):
+  - a deleted pool leaves the records of the projects that were only in it. Users whose
+    Project.Audit is on "/projects" stop seeing such a project, and no API lists the record.
+    delete_pool() takes the projects out first.
+  - a deleted project stays listed in its pools. The client's delete_project removes it.
+  - a renamed project keeps its old name in the record. The client's update_project
+    renews the record.
+  A record left behind keeps its name taken: adding another project with that name to any
+  pool answers 500 "Database error". add_pool_resource() repairs a record that a pool lists
+  and retries; remove_pool_record() removes one by project id.
+- Removing a project from a pool that does not hold it answers 500 when the project is in
+  another pool. remove_pool_resource() checks first and raises GNS3Error.
 - Pools hold projects only: adding any other id answers 404 "Project ID ... doesn't exist".
 - Built-in groups and roles cannot be renamed or deleted (403), but the privileges of
   built-in roles can be changed. The super admin cannot be deleted (403).
@@ -38,10 +51,11 @@ What GNS3 3.0.6 does that callers must know (found on a 3.0.6 server):
 from __future__ import annotations
 
 import urllib.parse
+import uuid
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from .errors import GNS3Error, GNS3NotFoundError
+from .errors import GNS3APIError, GNS3Error, GNS3NotFoundError, GNS3PermissionError
 
 if TYPE_CHECKING:
     from .client import AsyncGNS3Client
@@ -228,32 +242,127 @@ async def set_role_privileges(
     }
 
 
+def _id(value: str) -> str:
+    """An id as GNS3 lists it (a lowercase UUID with dashes); text that is no UUID unchanged"""
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return str(value)
+
+
+def _without(pool_ids: Iterable[str], pool_id: str) -> list[str]:
+    return [p for p in pool_ids if _id(p) != _id(pool_id)]
+
+
+def _pools_of(records: dict[str, dict[str, Any]], project_id: str) -> list[str]:
+    record = records.get(_id(project_id))
+    return list(record["pools"]) if record else []
+
+
+async def get_pool_records(client: AsyncGNS3Client) -> dict[str, dict[str, Any]]:
+    """GNS3's pool record of every project that a pool lists, by project id:
+    {"name": the name GNS3 stored, "pools": [pool ids]}
+
+    GNS3 3.0 stores the name when the project joins its first pool and keeps it through
+    renames. A record that no pool lists (left by a deleted pool) is not here: no API lists it.
+    """
+    records: dict[str, dict[str, Any]] = {}
+    for pool in await client.get_pools():
+        pool_id = pool["resource_pool_id"]
+        for resource in await client.get_pool_resources(pool_id):
+            record = records.setdefault(
+                _id(resource["resource_id"]), {"name": resource.get("name"), "pools": []}
+            )
+            record["pools"].append(pool_id)
+    return records
+
+
+async def _put(client: AsyncGNS3Client, pool_id: str, project_id: str) -> None:
+    await client.call("PUT", f"/pools/{_quote(pool_id)}/resources/{_quote(project_id)}")
+
+
+async def _drop(client: AsyncGNS3Client, pool_id: str, project_id: str) -> None:
+    """DELETE the project from one pool: GNS3 deletes its pool record, which takes it out of
+    every pool"""
+    await client.call("DELETE", f"/pools/{_quote(pool_id)}/resources/{_quote(project_id)}")
+
+
+async def _put_back(
+    client: AsyncGNS3Client, project_id: str, pool_ids: list[str], *, repair: bool
+) -> list[str]:
+    """Add the project to `pool_ids` again; returns the pools it went into (a deleted project
+    goes into none: GNS3 answers 404)"""
+    restored = []
+    for index, pool_id in enumerate(pool_ids):
+        try:
+            if repair:
+                await add_pool_resource(client, pool_id, project_id)
+            else:
+                await _put(client, pool_id, project_id)
+        except GNS3NotFoundError:
+            continue
+        except GNS3APIError as e:
+            if e.status_code < 500:
+                raise
+            raise GNS3Error(
+                f"project {project_id} could not go back into pools "
+                f"{', '.join(pool_ids[index:])}: GNS3 keeps another pool record with its "
+                "name (see add_pool_resource)"
+            ) from e
+        restored.append(pool_id)
+    return restored
+
+
+async def add_pool_resource(client: AsyncGNS3Client, pool_id: str, project_id: str) -> None:
+    """Add a project to a pool, repairing the pool record that keeps its name taken
+
+    GNS3 answers 500 "Database error" when another pool record has the project's name: the
+    record of a project renamed or deleted since it joined a pool (GNS3 3.0). A record that a
+    pool lists is renewed (its project exists) or deleted (it does not), and the add is tried
+    again. A record that no pool lists cannot be found: GNS3Error says how to remove it.
+    """
+    try:
+        await _put(client, pool_id, project_id)
+        return
+    except GNS3APIError as e:
+        if e.status_code < 500 or "database error" not in (e.detail or "").lower():
+            raise
+        error = e
+    name = (await client.get_project(project_id)).get("name")
+    stale = [
+        (other_id, record)
+        for other_id, record in (await get_pool_records(client)).items()
+        if record["name"] == name and other_id != _id(project_id)
+    ]
+    if not stale:
+        raise GNS3Error(
+            f"GNS3 cannot add project {project_id} ({name!r}) to pool {pool_id}: it keeps a "
+            f"pool record named {name!r} that no pool lists, left by a pool deleted while "
+            "another project of that name was in it (GNS3 3.0). Find that project id in the "
+            "controller database (gns3_controller.db, table resources) and pass it to "
+            "remove_pool_record()"
+        ) from error
+    for other_id, record in stale:
+        await _drop(client, record["pools"][0], other_id)
+        await _put_back(client, other_id, record["pools"], repair=False)
+    await _put(client, pool_id, project_id)
+
+
 async def remove_pool_resource(
     client: AsyncGNS3Client, pool_id: str, resource_id: str
 ) -> list[str]:
     """Take a project out of one pool and leave it in the others; returns the ids of the
     pools it was put back into
 
-    GNS3 3.0.6 deletes the project's pool record, which takes it out of every pool. A
-    project deleted since it was added cannot go back (GNS3 answers 404): it is left out.
+    GNS3 deletes the project's pool record, which takes it out of every pool. A project
+    deleted since it was added cannot go back (GNS3 answers 404): it is left out. A project
+    the pool does not hold raises GNS3Error (GNS3 answers 500 when it is in another pool).
     """
-    others = []
-    for pool in await client.get_pools():
-        other_id = pool["resource_pool_id"]
-        if other_id == pool_id:
-            continue
-        resources = await client.get_pool_resources(other_id)
-        if any(r.get("resource_id") == resource_id for r in resources):
-            others.append(other_id)
-    await client.call("DELETE", f"/pools/{_quote(pool_id)}/resources/{_quote(resource_id)}")
-    restored = []
-    for other_id in others:
-        try:
-            await client.add_pool_resource(other_id, resource_id)
-        except GNS3NotFoundError:
-            continue
-        restored.append(other_id)
-    return restored
+    pools = _pools_of(await get_pool_records(client), resource_id)
+    if not any(_id(p) == _id(pool_id) for p in pools):
+        raise GNS3Error(f"project {resource_id} is not in pool {pool_id}")
+    await _drop(client, pool_id, resource_id)
+    return await _put_back(client, resource_id, _without(pools, pool_id), repair=True)
 
 
 async def set_pool_resources(
@@ -264,7 +373,108 @@ async def set_pool_resources(
     current = [r["resource_id"] for r in await client.get_pool_resources(pool_id)]
     add, remove = membership_changes(current, project_ids)
     for project_id in add:
-        await client.add_pool_resource(pool_id, project_id)
+        await add_pool_resource(client, pool_id, project_id)
     for project_id in remove:
         await remove_pool_resource(client, pool_id, project_id)
     return {"added": add, "removed": remove}
+
+
+async def delete_pool(client: AsyncGNS3Client, pool_id: str) -> list[str]:
+    """Delete a pool without leaving pool records behind; returns the ids of the projects
+    that were in it
+
+    GNS3 3.0 deletes the pool but keeps the record of each project that was only in it; GNS3
+    3.1 deletes the record of every project in it, which takes them out of their other pools
+    too. So the projects come out first, and projects in other pools stay there. The ACEs on
+    the pool's path go before the pool: GNS3 3.1 refuses to delete a pool that ACEs use.
+    """
+    records = await get_pool_records(client)
+    held = [
+        project_id
+        for project_id, record in records.items()
+        if any(_id(p) == _id(pool_id) for p in record["pools"])
+    ]
+    keeps_shared = not await client.supports("pool_records")
+    for project_id in held:
+        others = _without(records[project_id]["pools"], pool_id)
+        if others and keeps_shared:
+            continue  # GNS3 3.0 keeps the record: the other pools still hold it
+        await _drop(client, pool_id, project_id)
+        await _put_back(client, project_id, others, repair=True)
+    await delete_aces_on(client, f"/pools/{pool_id}")
+    await client.call("DELETE", f"/pools/{_quote(pool_id)}")
+    return held
+
+
+async def forget_pool_record(client: AsyncGNS3Client, project_id: str) -> list[str]:
+    """Remove the pool record of a deleted project; returns the pools that still listed it
+
+    GNS3 3.0 keeps a deleted project in its pools, and its name taken for pools. The client's
+    delete_project calls this. Without Pool.Audit and Pool.Modify nothing changes.
+    """
+    try:
+        pools = _pools_of(await get_pool_records(client), project_id)
+        if pools:
+            await _drop(client, pools[0], project_id)
+    except GNS3PermissionError:
+        return []
+    return pools
+
+
+async def renew_pool_record(
+    client: AsyncGNS3Client, project_id: str, name: str | None = None
+) -> list[str]:
+    """Give a renamed project a pool record with its current name; returns the pools it is in
+
+    GNS3 3.0 keeps the name the project had when it joined its first pool, so that name stays
+    taken for pools. The project leaves its pools for a moment and goes back into all of
+    them. The client's update_project calls this. name: the project's current name (read
+    when not given). Without Pool.Audit and Pool.Modify nothing changes.
+    """
+    try:
+        record = (await get_pool_records(client)).get(_id(project_id))
+        if not record:
+            return []
+        if name is None:
+            name = (await client.get_project(project_id)).get("name")
+        pools = list(record["pools"])
+        if record["name"] == name:
+            return pools
+        await _drop(client, pools[0], project_id)
+    except GNS3PermissionError:
+        return []
+    await _put_back(client, project_id, pools, repair=True)
+    return pools
+
+
+async def remove_pool_record(client: AsyncGNS3Client, project_id: str) -> list[str]:
+    """Remove GNS3's pool record of a project id, whatever is left of the project; returns
+    the pools that listed it (an existing project leaves all of them)
+
+    For the record a deleted pool leaves (GNS3 3.0): no API lists it, so it goes blind. A
+    throwaway pool takes the project (GNS3 reuses the record) and lets it go (GNS3 deletes
+    the record). A deleted project is created again with the same id and a throwaway name
+    for that, and deleted again. For an id without a record these steps change nothing.
+    """
+    pools = _pools_of(await get_pool_records(client), project_id)
+    if pools:
+        await _drop(client, pools[0], project_id)
+        return pools
+    tag = f"gns3v3-pool-record-{uuid.uuid4().hex[:8]}"
+    created = False
+    try:
+        await client.get_project(project_id)
+    except GNS3NotFoundError:
+        await client.create_project(tag, project_id=project_id)
+        created = True
+    try:
+        pool_id = (await client.create_pool(tag))["resource_pool_id"]
+        try:
+            await _put(client, pool_id, project_id)
+            await _drop(client, pool_id, project_id)
+        finally:
+            await client.call("DELETE", f"/pools/{_quote(pool_id)}")
+    finally:
+        if created:
+            await client.request("DELETE", f"/projects/{_quote(project_id)}")
+    return []

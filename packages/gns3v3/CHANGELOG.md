@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.0
+
+Pool records that GNS3 3.0 leaves behind (GM-134). Tested against GNS3 3.0.6.
+
+- GNS3 keeps one pool record per project (id, name; names unique). GNS3 3.0.6 keeps a record
+  after a pool with the project in it is deleted (the project stays hidden from users whose
+  Project.Audit is on `/projects`; no API lists the record), after the project is deleted
+  (it stays listed in its pools), and keeps the old name after a rename. A name left in a
+  record cannot join any pool again: GNS3 answers 500 "Database error"
+- `delete_pool` takes the pool's projects out first (projects in other pools stay there),
+  deletes the ACL entries on the pool before the pool (GNS3 3.1 refuses to delete a pool
+  that ACL entries use) and returns the ids of the projects it held
+- On GNS3 3.0: `delete_project` removes the project's pool record, and `update_project`
+  with a new name renews it (the project leaves its pools for a moment and goes back)
+- `add_pool_resource` repairs a pool record that a pool lists and that keeps the project's
+  name taken (renewed, or deleted when its project is gone) and tries again; for a record
+  no pool lists it raises `GNS3Error` naming `remove_pool_record`
+- `remove_pool_resource` raises `GNS3Error` for a pool that does not hold the project
+  (GNS3 answered 500 when the project is in another pool)
+- New: `get_pool_records()` (project id -> `{"name", "pools"}`), `remove_pool_record(project_id)`
+  (also a record no pool lists: a throwaway pool takes the project and lets it go, with a
+  throwaway project of that id when the project is gone); `gns3v3.access`
+  `add_pool_resource`, `delete_pool`, `forget_pool_record`, `renew_pool_record`
+- `FEATURES["pool_records"]` (3.1): GNS3 3.1 deletes and renames pool records with the
+  project and deletes them with the pool, so the 3.0 work-arounds are skipped there
+
 ## 0.8.0
 
 Users, groups, roles, ACL entries, resource pools, appliances, symbols and controller routes

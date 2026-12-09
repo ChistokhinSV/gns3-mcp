@@ -571,8 +571,13 @@ class AsyncGNS3Client:
         changes (GNS3's ProjectUpdate): name, auto_open, auto_close, auto_start, scene_width,
         scene_height, zoom, show_layers, snap_to_grid, show_grid, grid_size,
         drawing_grid_size, show_interface_labels, supplier, variables, path.
+
+        A new name also renews the project's pool record on GNS3 3.0, which keeps the old
+        name there (see gns3v3.access.renew_pool_record).
         """
         result: dict[str, Any] = await self.call("PUT", f"/projects/{project_id}", json=changes)
+        if "name" in changes and not await self.supports("pool_records"):
+            await _access.renew_pool_record(self, project_id, result.get("name"))
         return result
 
     async def load_project(self, path: str) -> dict[str, Any]:
@@ -700,8 +705,14 @@ class AsyncGNS3Client:
         return result
 
     async def delete_project(self, project_id: str) -> None:
-        """DELETE /v3/projects/{id} - delete a project and its files"""
+        """DELETE /v3/projects/{id} - delete a project and its files
+
+        On GNS3 3.0 also removes the project's pool record, which keeps it listed in its
+        pools and its name taken (see gns3v3.access.forget_pool_record).
+        """
         await self.request("DELETE", f"/projects/{project_id}")
+        if not await self.supports("pool_records"):
+            await _access.forget_pool_record(self, project_id)
 
     async def get_snapshots(self, project_id: str) -> list[dict[str, Any]]:
         """GET /v3/projects/{id}/snapshots"""
@@ -1820,11 +1831,11 @@ class AsyncGNS3Client:
         )
         return result
 
-    async def delete_pool(self, pool_id: str) -> None:
-        """DELETE /v3/pools/{id}, and the ACEs on "/pools/<id>" that GNS3 3.0.6 leaves
-        behind (its projects stay)"""
-        await self.call("DELETE", f"/pools/{_quote(pool_id)}")
-        await _access.delete_aces_on(self, f"/pools/{pool_id}")
+    async def delete_pool(self, pool_id: str) -> list[str]:
+        """DELETE /v3/pools/{id} without leaving pool records, and the ACEs on
+        "/pools/<id>"; returns the ids of the projects that were in it (the projects stay,
+        and stay in their other pools; see gns3v3.access.delete_pool)"""
+        return await _access.delete_pool(self, pool_id)
 
     async def get_pool_resources(self, pool_id: str) -> list[dict[str, Any]]:
         """GET /v3/pools/{id}/resources - the projects in the pool, as {"resource_id"
@@ -1834,17 +1845,31 @@ class AsyncGNS3Client:
 
     async def add_pool_resource(self, pool_id: str, project_id: str) -> None:
         """PUT /v3/pools/{id}/resources/{project_id} - add a project (pools hold projects
-        only: another id answers 404; a project already there answers 400)"""
-        await self.call("PUT", f"/pools/{_quote(pool_id)}/resources/{_quote(project_id)}")
+        only: another id answers 404; a project already there answers 400)
+
+        Repairs a pool record that keeps the project's name taken (GNS3 answers 500); see
+        gns3v3.access.add_pool_resource.
+        """
+        await _access.add_pool_resource(self, pool_id, project_id)
 
     async def remove_pool_resource(self, pool_id: str, project_id: str) -> list[str]:
         """DELETE /v3/pools/{id}/resources/{project_id}; returns the other pools the project
         was put back into
 
-        GNS3 3.0.6 takes the project out of every pool; see
-        gns3v3.access.remove_pool_resource. A project not in the pool answers 404.
+        GNS3 takes the project out of every pool; see gns3v3.access.remove_pool_resource.
+        A project the pool does not hold raises GNS3Error.
         """
         return await _access.remove_pool_resource(self, pool_id, project_id)
+
+    async def get_pool_records(self) -> dict[str, dict[str, Any]]:
+        """GNS3's pool record of every project in a pool, by project id: {"name", "pools"}
+        (see gns3v3.access.get_pool_records)"""
+        return await _access.get_pool_records(self)
+
+    async def remove_pool_record(self, project_id: str) -> list[str]:
+        """Remove GNS3's pool record of a project id, also one that no pool lists; returns
+        the pools that listed it (see gns3v3.access.remove_pool_record)"""
+        return await _access.remove_pool_record(self, project_id)
 
     # ---- lookups and checked operations (gns3v3.find, .nodes, .links) ---------------------
 
